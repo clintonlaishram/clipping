@@ -1,7 +1,7 @@
 # GrandTheftClipper settings — safe to edit by hand.
 
 brand:
-  handle: "@grandtheftclipper"
+  handle: "@thegrandtheftclippr"   # YouTube handle
   name: "GRAND THEFT CLIPPER"
   colors:
     pink: "#FF2E88"

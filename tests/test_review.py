@@ -26,9 +26,9 @@ def test_approve_all_goes_to_next_slot(db):
     out = run(db, "/approve 1")
     clip = db.get_clip(1)
     assert clip["status"] == "scheduled"
-    assert clip["platforms"] == "yt,ig,fb"
+    assert clip["platforms"] == ",".join(rv.settings()["platforms"])
     assert datetime.fromisoformat(clip["scheduled_at"]).strftime("%H:%M") == "18:30"
-    assert {p["platform"] for p in db.posts_for(1)} == {"yt", "ig", "fb"}
+    assert {p["platform"] for p in db.posts_for(1)} == set(rv.settings()["platforms"])
     assert "approved" in out
 
 

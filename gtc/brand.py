@@ -162,7 +162,8 @@ def _glow_box(img: Image.Image, box, color, radius: int = 28, blur: int = 18) ->
 
 def make_overlay(heading: str, case_no: int, spice: int, out: Path,
                  watermark_y: int | None = None) -> dict:
-    """Top heading block + Case # + Wanted Level + watermark.
+    """Top heading block + Wanted Level + watermark. (case_no is no longer drawn —
+    the "CASE #" pill was removed; it stays in the signature for callers.)
 
     Returns the layout so the renderer knows where the video area is.
     """
@@ -172,23 +173,14 @@ def make_overlay(heading: str, case_no: int, spice: int, out: Path,
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
 
-    # Case tag pill
-    tag_font = _font("body", 34)
-    tag = f"CASE #{case_no}"
-    tw = int(d.textlength(tag, font=tag_font))
-    tag_box = (SIDE, SAFE_TOP, SIDE + tw + 48, SAFE_TOP + 62)
-    d.rounded_rectangle(tag_box, radius=31, fill=_hex(c["cyan"]))
-    d.text((SIDE + 24, SAFE_TOP + 9), tag, font=tag_font, fill=_hex(c["dark"]))
-
-    # Stars next to the tag
-    stars_x = tag_box[2] + 24
-    draw_stars(d, stars_x, SAFE_TOP - 3, max(1, min(6, spice)), size=32, gap=10)
+    # Wanted Level stars, top-left
+    draw_stars(d, SIDE, SAFE_TOP - 3, max(1, min(6, spice)), size=32, gap=10)
 
     # Heading box
     max_w = W - 2 * SIDE - 60
     font, lines = _fit_heading(d, heading.upper(), max_w)
     line_h = int(font.size * 1.12)
-    top = tag_box[3] + 26
+    top = SAFE_TOP + 62 + 26
     box = (SIDE, top, W - SIDE, top + 40 + line_h * len(lines))
     _glow_box(img, box, _hex(c["pink"], 220))
     d = ImageDraw.Draw(img)
