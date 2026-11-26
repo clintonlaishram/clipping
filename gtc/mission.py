@@ -312,6 +312,24 @@ def daily_target(mission: str, kind: str) -> int:
     return int(c.get(f"daily_{kind}", c.get("daily", 3) if kind == "compare" else 0))
 
 
+def excluded(db: DB, mission: str) -> set[str]:
+    """Creators taken out of this mission's clips (e.g. bad audio) — /mandy drop name."""
+    return set(json.loads(db.get(f"mission_{mission}_exclude") or "[]"))
+
+
+def set_excluded(db: DB, mission: str, name: str, out: bool) -> str:
+    hit = db.conn.execute("SELECT streamer FROM mission_hits WHERE mission=? AND lower(replace(streamer,' ',''))="
+                          "lower(replace(?,' ',''))", (mission, name)).fetchone()
+    s = sources.find_streamer(name)
+    real = hit["streamer"] if hit else (s["name"] if s else None)
+    if not real:
+        raise MissionError(f"'{name}' isn't on the watchlist.")
+    ex = excluded(db, mission)
+    ex = ex | {real} if out else ex - {real}
+    db.set(f"mission_{mission}_exclude", json.dumps(sorted(ex)))
+    return real
+
+
 def pick_combo(db: DB, mission: str, k: int, rng: random.Random | None = None,
                kind: str = "compare") -> list | None:
     """k creators (one hit each) never shown together before; favours creators used
@@ -320,7 +338,8 @@ def pick_combo(db: DB, mission: str, k: int, rng: random.Random | None = None,
     col = "used" if kind == "compare" else "used_single"
     hits = {}
     for h in db.conn.execute(f"SELECT * FROM mission_hits WHERE mission=? ORDER BY {col}, id", (mission,)):
-        if h["streamer"] not in hits and sources.permission(db, {"name": h["streamer"]}) != "blocked":
+        if h["streamer"] not in hits and h["streamer"] not in excluded(db, mission) and \
+                sources.permission(db, {"name": h["streamer"]}) != "blocked":
             hits[h["streamer"]] = h
     if len(hits) < k:
         return None
@@ -533,6 +552,9 @@ def status_text(db: DB, mission: str = "mandy") -> str:
              f"{built_today(db, mission, 'single')}/{daily_target(mission, 'single')} single"]
     lines += [f"  ✅ {h['streamer']} at {_hms(h['t_beat'] or h['t_anchor'])} ({h['method']}, "
               f"{h['used']} comparison / {h['used_single']} single)" for h in hits]
+    ex = excluded(db, mission)
+    if ex:
+        lines.append(f"  🚫 left out: {', '.join(sorted(ex))} (/mandy add name to bring back)")
     found = {h["streamer"] for h in hits}
     pending = {}
     for r in scans:

@@ -304,6 +304,17 @@ async def on_mandy(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     from .mission import status_text
     args = (update.effective_message.text or "").split()[1:]
+    if len(args) >= 2 and args[0].lower() in ("drop", "add"):
+        from .mission import MissionError, set_excluded
+        try:
+            name = set_excluded(DB(), "mandy", " ".join(args[1:]), out=args[0].lower() == "drop")
+        except MissionError as e:
+            await update.effective_message.reply_text(f"⚠️ {e}")
+            return
+        await update.effective_message.reply_text(
+            f"🚫 {name} won't be used in Mandy clips." if args[0].lower() == "drop" else
+            f"✅ {name} is back in the Mandy clips.")
+        return
     if len(args) >= 2 and args[0].lower() == "redo":
         from .mission import MissionError, redo
         try:
