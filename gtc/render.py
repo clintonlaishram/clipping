@@ -38,13 +38,27 @@ def bleep_filter(bleeps: list[list[float]], style: str, duration: float, pad: fl
     """Returns (audio filter chain for the main track, beep generator expr or None)."""
     if not bleeps:
         return "", None
-    wins = [(max(0.0, a - pad), min(duration, b + pad)) for a, b in bleeps]
+    wins = merge_windows([(max(0.0, a - pad), min(duration, b + pad)) for a, b in bleeps])
     mutes = ",".join(f"volume=enable='between(t,{a:.3f},{b:.3f})':volume=0" for a, b in wins)
     if style == "mute":
         return mutes, None
-    gate = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in wins)
-    expr = f"0.35*sin(2*PI*1000*t)*({gate})"
+    # one smooth beep per window: 30 ms fade in/out so it doesn't click like a gunshot
+    env = "+".join(f"clip((t-{a:.3f})/0.03,0,1)*clip(({b:.3f}-t)/0.03,0,1)" for a, b in wins)
+    expr = f"0.25*sin(2*PI*1000*t)*({env})"
     return mutes, expr
+
+
+MERGE_GAP = 1.0   # swears less than this apart become ONE beep, not a burst of them
+
+
+def merge_windows(wins: list[tuple[float, float]], gap: float = MERGE_GAP) -> list[tuple[float, float]]:
+    out: list[list[float]] = []
+    for a, b in sorted(wins):
+        if out and a - out[-1][1] < gap:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
 
 
 def find_punch(src: Path | str, start: float, end: float) -> float | None:
