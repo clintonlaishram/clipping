@@ -91,7 +91,8 @@ def vod_candidates(row, cfg) -> list[dict]:
         loud = signals.loudness_per_second(audio.path)
         chat = signals.chat_rate_per_second(chat_path, len(loud), offset=a) if chat_path else None
         curve = signals.hype_curve(loud, chat)
-        for s, e, score in signals.pick_windows(curve, cfg["candidates_per_source"]):
+        for s, e, score in signals.pick_windows(curve, cfg["candidates_per_source"],
+                                                 min_count=cfg.get("min_candidates", 6)):
             windows.append((a + s, a + e, score, audio.path, s))
     windows.sort(key=lambda w: w[2], reverse=True)
     cands = []
@@ -133,7 +134,7 @@ def process_source(db: DB, row, rank_fn: Callable = ranker.rank) -> list[int]:
             raise SkipSource("still live")
         cands = [c for c in cands if c["words"]]
         if not cands:
-            raise SkipSource("no speech in the hype moments")
+            raise SkipSource("no hype moments with speech")
 
         mode = db.get("mode", "normal")
         moments = rank_fn(dict(row), cands, mode)

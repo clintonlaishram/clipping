@@ -89,12 +89,16 @@ def hype_curve(loud_db: np.ndarray, chat: np.ndarray | None = None) -> np.ndarra
 
 
 def pick_windows(curve: np.ndarray, n: int, before: int = 40, after: int = 25,
-                 min_gap: int = 90, min_score: float = 3.0) -> list[tuple[int, int, float]]:
-    """Top-n peaks, at least min_gap seconds apart → (start, end, score)."""
+                 min_gap: int = 90, min_score: float = 3.0, min_count: int = 0,
+                 floor: float = 1.0) -> list[tuple[int, int, float]]:
+    """Top-n peaks, at least min_gap seconds apart → (start, end, score).
+    Peaks below min_score are only used to reach min_count (calm streams /
+    edited videos still get a fair pool of candidates; Claude's hook score
+    decides what's actually good), and never below `floor`."""
     order = np.argsort(curve)[::-1]
     chosen: list[int] = []
     for t in order:
-        if curve[t] < min_score or len(chosen) >= n:
+        if len(chosen) >= n or curve[t] < floor or (curve[t] < min_score and len(chosen) >= min_count):
             break
         if all(abs(int(t) - c) >= min_gap for c in chosen):
             chosen.append(int(t))
