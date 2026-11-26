@@ -9,3 +9,5 @@ anthropic==2.14.0
 mlx-whisper==0.4.3
 numpy==2.5.5
 opencv-python-headless==4.14.0.94
+google-api-python-client==2.202.0
+google-auth-oauthlib==1.5.0

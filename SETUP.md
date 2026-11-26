@@ -54,20 +54,45 @@ cd ~/Documents/GrandTheftClipper && .venv/bin/python -m gtc bot
   switch to **Professional → Creator** → link it to the Facebook Page above
   (Accounts Center).
 
-## 5. Google Cloud — YouTube API (Phase 6)
-1. console.cloud.google.com → new project "GrandTheftClipper".
-2. *APIs & Services → Library* → enable **YouTube Data API v3**.
-3. *OAuth consent screen* → External → add yourself as a test user.
-4. *Credentials* → *Create OAuth client ID* → **Desktop app** → download the
-   JSON → save it as `config/youtube_client_secret.json`.
-5. Uploads stay **private** until Google approves the app (free audit form,
-   a few weeks). I'll help you fill it in during Phase 6.
+## 5. YouTube (Phase 6) — about 10 min
+1. Go to **console.cloud.google.com** → top bar project picker → **New project** → name `GrandTheftClipper` → Create.
+2. **APIs & Services → Library** → search **YouTube Data API v3** → **Enable**.
+3. **APIs & Services → OAuth consent screen** (Google Auth Platform):
+   - App name `GrandTheftClipper`, your email as support + developer contact.
+   - Audience: **External**.
+   - **Test users → Add users**: the Google account that owns your YouTube channel.
+4. **Credentials → Create credentials → OAuth client ID** → Application type **Desktop app** → Create →
+   **Download JSON**. Save it as `config/youtube_client_secret.json` in this project.
+5. Connect:
+   ```bash
+   cd ~/Documents/GrandTheftClipper && .venv/bin/python -m gtc youtube-login
+   ```
+   A browser opens → pick your channel's account → "Google hasn't verified this app" → **Continue** → **Allow**.
 
-## 6. Meta developer app — Instagram + Facebook (Phase 6)
-1. developers.facebook.com → *My Apps* → **Create app** → type *Business*.
-2. Add products: **Instagram Graph API** and **Facebook Login for Business**.
-3. We'll generate the long-lived Page token together in Phase 6 (you'll click
-   Allow yourself; I won't handle your password).
+**Note:** until Google audits the app (free form, a few weeks), uploads arrive **private** — the bot
+tells you, and you flip them to Public in YouTube Studio. Apply for the audit at
+support.google.com/youtube/contact/yt_api_form once the channel has a few videos.
+
+## 6. Instagram + Facebook (Phase 6) — about 15 min
+Before: Instagram must be a **Creator/Professional** account **linked to your Facebook Page** (step 4).
+1. **developers.facebook.com** → My Apps → **Create app** → use case **Other** → type **Business** →
+   name `GrandTheftClipper`.
+2. In the app: **App settings → Basic** → copy **App ID** and **App secret** into `.env`
+   (`META_APP_ID=`, `META_APP_SECRET=`).
+3. Add products: **Instagram** (API setup with Facebook login) and **Facebook Login for Business**.
+4. Open **Tools → Graph API Explorer**:
+   - Meta App: `GrandTheftClipper` · User or Page: **Get User Access Token**
+   - Add permissions: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`,
+     `business_management`, `instagram_basic`, `instagram_content_publish`, `publish_video`
+   - **Generate Access Token** → log in → select your **GrandTheftClipper Page** and Instagram account → allow.
+   - Copy the token into `.env` as `META_USER_TOKEN=` (don't paste it anywhere else).
+5. Connect:
+   ```bash
+   cd ~/Documents/GrandTheftClipper && .venv/bin/python -m gtc meta-login
+   ```
+   It saves a **non-expiring Page token** (in `data/`, never committed). You can then empty `META_USER_TOKEN`.
+
+The app can stay in **Development mode**: it can post to accounts of people who have a role on the app (you).
 
 ## 7. Claude (Phase 3 — moment finder)
 By default the moment finder uses **your Claude plan** through Claude Code (no API key):

@@ -31,7 +31,8 @@ log = logging.getLogger("gtc.bot")
 COMMANDS = ["approve", "reject", "title", "caption", "schedule", "bleep", "unbleep",
             "addword", "bleepstyle", "spicy", "safe", "pause", "resume", "queue",
             "stats", "help", "start", "sources", "allow", "campaign", "block",
-            "unknown", "watchlist", "captions", "bleeplevel", "layout", "dropped", "force"]
+            "unknown", "watchlist", "captions", "bleeplevel", "layout", "dropped", "force",
+            "claim", "accounts"]
 
 
 def keyboard(clip_id: int) -> InlineKeyboardMarkup:
@@ -245,6 +246,62 @@ async def process_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         log.info("processed source %s (%s): %d clips", row["id"], row["streamer"], len(ids))
 
 
+# ---------- background jobs: posting + copyright monitor (Phase 6) -------
+
+def _post_blocking():
+    from .publisher import run_due
+    return run_due(DB())
+
+
+async def post_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    db: DB = ctx.bot_data["db"]
+    if rv.is_paused(db) or ctx.bot_data.get("posting"):
+        return
+    ctx.bot_data["posting"] = True
+    try:
+        messages = await asyncio.to_thread(_post_blocking)
+    except Exception:
+        log.exception("posting failed")
+        return
+    finally:
+        ctx.bot_data["posting"] = False
+    chat_id = secrets().review_chat_id
+    for m in messages:
+        if chat_id:
+            await ctx.bot.send_message(chat_id, m, disable_web_page_preview=True)
+
+
+async def monitor_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    from .publisher import monitor_youtube
+    try:
+        messages = await asyncio.to_thread(lambda: monitor_youtube(DB()))
+    except Exception:
+        log.exception("monitor failed")
+        return
+    chat_id = secrets().review_chat_id
+    for m in messages:
+        if chat_id:
+            await ctx.bot.send_message(chat_id, m, disable_web_page_preview=True)
+
+
+async def on_delete(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not authorized(update):
+        return
+    from .publisher import delete_everywhere
+    args = (update.effective_message.text or "").split()[1:]
+    try:
+        clip_id = rv.parse_id(args[0]) if args else None
+    except rv.ReviewError as e:
+        await update.effective_message.reply_text(f"⚠️ {e}")
+        return
+    if clip_id is None:
+        await update.effective_message.reply_text("Example: /delete 142")
+        return
+    out = await asyncio.to_thread(lambda: delete_everywhere(DB(), clip_id))
+    await update.effective_message.reply_text(
+        f"🗑️ Case #{clip_id}:\n" + ("\n".join(out) or "nothing was posted"), disable_web_page_preview=True)
+
+
 def run() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -259,11 +316,17 @@ def run() -> None:
     app.bot_data["db"] = DB()
     app.add_handler(CommandHandler("whoami", on_whoami))
     app.add_handler(CommandHandler("scan", on_scan))
+    app.add_handler(CommandHandler("delete", on_delete))
     app.add_handler(CommandHandler(COMMANDS, on_command))
     app.add_handler(CallbackQueryHandler(on_button))
     app.job_queue.run_repeating(tick, interval=settings()["review"]["poll_seconds"], first=3)
     app.job_queue.run_repeating(scan_job, interval=settings()["sources"]["scan_minutes"] * 60,
                                 first=90, job_kwargs={"max_instances": 1, "coalesce": True})
+    post_cfg = settings().get("posting", {})
+    app.job_queue.run_repeating(post_job, interval=post_cfg.get("check_minutes", 1) * 60, first=30,
+                                job_kwargs={"max_instances": 1, "coalesce": True})
+    app.job_queue.run_repeating(monitor_job, interval=post_cfg.get("monitor_hours", 6) * 3600, first=600,
+                                job_kwargs={"max_instances": 1, "coalesce": True})
     if settings()["moments"].get("backend") == "subscription" or sec.anthropic_api_key:
         app.job_queue.run_repeating(process_job, interval=settings()["moments"]["process_minutes"] * 60,
                                     first=300, job_kwargs={"max_instances": 1, "coalesce": True})

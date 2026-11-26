@@ -7,3 +7,4 @@ assets/generated/
 .pytest_cache/
 .DS_Store
 logs/
+config/youtube_client_secret.json

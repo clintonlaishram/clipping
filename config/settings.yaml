@@ -64,3 +64,10 @@ moments:
   max_clips_per_day: 20        # safety cap on review volume + API cost
   min_seconds: 12
   max_seconds: 58
+
+posting:
+  youtube_privacy: "public"        # public | unlisted | private
+  graph_version: "v23.0"           # Meta Graph API version
+  platform_offsets_min: {yt: 0, ig: 7, fb: 15}   # stagger posts after the slot time
+  check_minutes: 1                 # how often the bot looks for due posts
+  monitor_hours: 6                 # YouTube copyright/rejection check

@@ -261,6 +261,11 @@ HELP = """🎬 GrandTheftClipper commands
 /layout 142 fit|split|crop|auto — change a clip's layout
 /captions on|off
 /dropped — clips the safety gate stopped · /force 142 — send a HIGH-risk one anyway
+
+📤 Posting
+/delete 142 — remove a posted clip from YouTube & Facebook
+/claim 142 ig note — record a copyright claim (raises that streamer's risk)
+/accounts — which platforms are connected
 /spicy · /safe — picking mode
 /queue · /stats · /pause · /resume · /whoami
 
@@ -395,6 +400,15 @@ def handle_command(db: DB, cmd: str, args: list[str], now: datetime | None = Non
         db.update_clip(clip["id"], status="ready", reject_reason=None)
         db.log(clip["id"], "forced")
         return f"⚠️ Case #{clip['id']} sent for review despite HIGH risk — your call."
+    if cmd == "claim":
+        from .publisher import record_claim
+        if len(args) < 2 or args[1].lower() not in ("yt", "ig", "fb"):
+            raise ReviewError("Example: /claim 142 ig copyright notice from Kai's team")
+        clip = _clip(db, parse_id(args[0]))
+        streamer, n = record_claim(db, clip["id"], args[1].lower(), " ".join(args[2:]))
+        return (f"🚨 Claim recorded for Case #{clip['id']} ({streamer}). {streamer} has {n} claim(s) — "
+                + ("their new clips will be dropped by the safety gate. Use /block to stop clipping them."
+                   if n >= 2 else "their clips now get a higher risk score."))
     if cmd == "captions":
         state = (args[0].lower() if args else "")
         if state not in ("on", "off"):
@@ -431,6 +445,17 @@ def handle_command(db: DB, cmd: str, args: list[str], now: datetime | None = Non
         for s in src.watchlist():
             plats = " ".join(p for p in ("youtube", "twitch") if s.get(p))
             lines.append(f"  • {s['name']} [{s.get('lang')}] {plats} — {src.permission(db, s)}")
+        return "\n".join(lines)
+    if cmd == "accounts":
+        from . import meta, youtube
+        lines = ["🔌 Platforms:"]
+        lines.append(f"  YouTube: {'✅ connected' if youtube.connected() else '❌ not connected (python -m gtc youtube-login)'}")
+        if meta.connected():
+            c = meta.creds()
+            lines.append(f"  Facebook: ✅ Page “{c.get('page_name')}”")
+            lines.append(f"  Instagram: {'✅ @' + c['ig_username'] if c.get('ig_username') else '❌ not linked to the Page'}")
+        else:
+            lines.append("  Facebook + Instagram: ❌ not connected (python -m gtc meta-login)")
         return "\n".join(lines)
     if cmd in ("help", "start"):
         return HELP

@@ -109,6 +109,7 @@ class DB:
                   "prepared": "INTEGER DEFAULT 0", "checked": "INTEGER DEFAULT 0",
                   "fix_attempts": "INTEGER DEFAULT 0"},
         "sources": {"error": "TEXT", "attempts": "INTEGER DEFAULT 0"},
+        "posts": {"attempts": "INTEGER DEFAULT 0", "next_try": "TEXT"},
     }
 
     def _migrate(self) -> None:

@@ -1,0 +1,113 @@
+"""YouTube Shorts: one-time login (OAuth, you click Allow in the browser),
+uploads, status checks (copyright / rejection), delete."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from . import DATA, ROOT
+from .config import settings
+
+log = logging.getLogger("gtc.youtube")
+
+SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
+          "https://www.googleapis.com/auth/youtube.readonly",
+          "https://www.googleapis.com/auth/youtube"]
+TOKEN = DATA / "youtube_token.json"
+
+
+class YouTubeError(RuntimeError):
+    pass
+
+
+def client_secret() -> Path:
+    return ROOT / "config" / "youtube_client_secret.json"
+
+
+def connected() -> bool:
+    return TOKEN.exists()
+
+
+def login() -> str:
+    """Opens the browser for you to allow GrandTheftClipper to upload. Saves a refresh token."""
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    if not client_secret().exists():
+        raise YouTubeError(f"Missing {client_secret()} — see SETUP.md step 5")
+    flow = InstalledAppFlow.from_client_secrets_file(str(client_secret()), SCOPES)
+    creds = flow.run_local_server(port=0, prompt="consent", open_browser=True)
+    TOKEN.parent.mkdir(parents=True, exist_ok=True)
+    TOKEN.write_text(creds.to_json())
+    TOKEN.chmod(0o600)
+    ch = _service().channels().list(part="snippet", mine=True).execute()
+    items = ch.get("items") or []
+    return items[0]["snippet"]["title"] if items else "(no channel on this Google account)"
+
+
+def _service():
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+    if not TOKEN.exists():
+        raise YouTubeError("YouTube not connected — run: python -m gtc youtube-login")
+    creds = Credentials.from_authorized_user_file(str(TOKEN), SCOPES)
+    if not creds.valid and creds.refresh_token:
+        creds.refresh(Request())
+        TOKEN.write_text(creds.to_json())
+    return build("youtube", "v3", credentials=creds, cache_discovery=False)
+
+
+def upload(video: Path, title: str, description: str, tags: list[str], service=None) -> dict:
+    """Uploads a Short. Returns {"id", "url", "privacy"}. YouTube keeps uploads
+    from unverified API projects private until Google's audit passes."""
+    from googleapiclient.errors import HttpError
+    from googleapiclient.http import MediaFileUpload
+    yt = service or _service()
+    privacy = settings().get("posting", {}).get("youtube_privacy", "public")
+    body = {
+        "snippet": {"title": title[:100], "description": description[:4900],
+                    "tags": [t.lstrip("#") for t in tags][:15], "categoryId": "20"},  # 20 = Gaming
+        "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False,
+                   "containsSyntheticMedia": False},
+    }
+    media = MediaFileUpload(str(video), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
+    try:
+        req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
+        resp = None
+        while resp is None:
+            _, resp = req.next_chunk()
+    except HttpError as e:
+        raise YouTubeError(f"YouTube upload failed: {e.status_code if hasattr(e, 'status_code') else ''} "
+                           f"{getattr(e, 'reason', e)}"[:300])
+    vid = resp["id"]
+    return {"id": vid, "url": f"https://youtube.com/shorts/{vid}",
+            "privacy": resp.get("status", {}).get("privacyStatus", privacy)}
+
+
+def status(ids: list[str], service=None) -> dict[str, dict]:
+    """{video_id: {"problem": str|None, "privacy": …}} — rejected / blocked / removed."""
+    yt = service or _service()
+    out = {}
+    for i in range(0, len(ids), 50):
+        chunk = ids[i:i + 50]
+        resp = yt.videos().list(part="status,contentDetails", id=",".join(chunk)).execute()
+        found = {it["id"]: it for it in resp.get("items", [])}
+        for vid in chunk:
+            it = found.get(vid)
+            if not it:
+                out[vid] = {"problem": "video removed or not found"}
+                continue
+            st, cd = it.get("status", {}), it.get("contentDetails", {})
+            problem = None
+            if st.get("uploadStatus") == "rejected":
+                problem = f"rejected: {st.get('rejectionReason', 'unknown')}"
+            elif st.get("uploadStatus") == "failed":
+                problem = f"processing failed: {st.get('failureReason', 'unknown')}"
+            elif (cd.get("regionRestriction") or {}).get("blocked"):
+                problem = "blocked in some countries (likely a copyright claim)"
+            out[vid] = {"problem": problem, "privacy": st.get("privacyStatus")}
+    return out
+
+
+def delete(video_id: str, service=None) -> None:
+    (service or _service()).videos().delete(id=video_id).execute()
