@@ -90,9 +90,20 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     kind, clip_id, *rest = q.data.split(":")
     clip_id = int(clip_id)
     try:
-        if kind == "ap":
+        if kind in ("ap", "apc"):                  # apc = "post anyway" on a flagged clip
             plats = rv.parse_platforms(rest[0].split(",") if rest and rest[0] != "all" else [])
-            result = rv.approve(db, clip_id, plats)
+            if kind == "ap" and rv.gate_flags(db.get_clip(clip_id)):
+                await q.answer()
+                await q.message.reply_text(
+                    f"🛑 Case #{clip_id} was flagged by the safety gate:\n"
+                    f"{'; '.join(rv.gate_flags(db.get_clip(clip_id)))[:300]}\n\n"
+                    "Posting it can get a strike or limited reach. Watched it and still want it?",
+                    reply_markup=InlineKeyboardMarkup([[
+                        InlineKeyboardButton("⚠️ Yes, post anyway",
+                                             callback_data=f"apc:{clip_id}:{rest[0] if rest else 'all'}"),
+                        InlineKeyboardButton("❌ Reject", callback_data=f"rj:{clip_id}")]]))
+                return
+            result = rv.approve(db, clip_id, plats, confirm=kind == "apc")
         elif kind == "rj":
             result = rv.reject(db, clip_id, "rejected with button")
         else:
@@ -107,6 +118,9 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await q.answer("Done")
     clip = db.get_clip(clip_id)
+    if kind == "apc":                                     # the confirm prompt is a text message
+        await q.edit_message_text(f"✅ {result}")
+        return
     await q.edit_message_caption(
         caption=rv.review_caption(clip) + f"\n\n<b>{result}</b>",
         parse_mode=ParseMode.HTML,
