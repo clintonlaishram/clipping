@@ -137,3 +137,11 @@ def test_sources_command_and_summary(env):
     assert "4 new GTA VI sources" in text
     assert "Kai" in rv.handle_command(db, "/sources", [])
     assert "Blocky" in rv.handle_command(db, "/watchlist", [])
+
+
+def test_is_gta_only_matches_gta_vi():
+    yes = ["🔴PLAYING GTA 6 RIGHT NOW", "CARRYMINATI PLAYS GTA VI", "BEM VINDO A LEONIDA!", "Grand Theft Auto VI"]
+    no = ["GTA V MARATHON STREAM", "WE BOUGHT A HOUSE | GTA 5 GAMEPLAY #172", "Grand Theft Auto V",
+          "GTA 5 RP NOW", "GTA ONLINE heist", "Minecraft"]
+    assert all(src.is_gta(t) for t in yes)
+    assert not any(src.is_gta(t) for t in no)

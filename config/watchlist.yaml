@@ -7,83 +7,102 @@
 #   blocked  — never clip (e.g. after a copyright claim).
 # You can change permission from Telegram: /allow name · /campaign name · /block name
 #
+# youtube_videos: true — also scan the channel's Videos tab (for creators who upload
+# their GTA VI sessions as videos instead of streaming them).
+#
 # lang: main stream language (en, es, pt, id, de, hi …). Non-English streamers
 # feed the 🌍 World Heist format (translated captions).
 
 streamers:
-  - name: IShowSpeed
+  # ── 🌍 GLOBAL (picked 27 Nov 2026 by GTA VI launch-week view time:
+  #    Streams Charts rankings + measured YouTube GTA VI views) ──────────
+  - name: IShowSpeed          # #1: 162M GTA VI YouTube views, 4.47M hours watched day 1
     lang: en
     permission: unknown
     youtube: "@IShowSpeed"
     twitch: ishowspeed
 
-  - name: Kai Cenat
+  - name: Kai Cenat           # 45M YouTube GTA VI views, 18 GTA VI streams, top-10 Twitch
     lang: en
     permission: unknown
+    youtube: "@KaiCenatLive"
     twitch: kaicenat
 
-  - name: xQc
-    lang: en
-    permission: unknown
-    twitch: xqc
-
-  - name: CaseOh
-    lang: en
-    permission: unknown
-    twitch: caseoh_
-
-  - name: TheBurntPeanut
+  - name: TheBurntPeanut      # #2 day 1: 3.89M hours watched (VTuber avatar, no facecam)
     lang: en
     permission: unknown
     twitch: theburntpeanut
 
-  - name: alanzoka
+  - name: Typical Gamer       # 51M GTA VI YouTube views (#2 on YouTube)
+    lang: en
+    permission: unknown
+    youtube: "@TypicalGamer"
+
+  - name: CaseOh              # top-10 Twitch day 1; full-game parts on YouTube (5.9M)
+    lang: en
+    permission: unknown
+    youtube: "@caseoh_"
+    youtube_videos: true
+    twitch: caseoh_
+
+  - name: alanzoka            # #3 day 1: 3.11M hours watched (Portuguese → World Heist)
     lang: pt
     permission: unknown
+    youtube: "@alanzoka"
+    youtube_videos: true
     twitch: alanzoka
 
-  - name: Paulinho o Loko
-    lang: pt
-    permission: unknown
-    youtube: "channel/UCdlJx-w37viXFNq__qZ7ARQ"
-
-  - name: Rubius
-    lang: es
-    permission: unknown
-    twitch: rubius
-
-  - name: IlloJuan
-    lang: es
-    permission: unknown
-    twitch: illojuan
-
-  - name: DjMaRiiO
-    lang: es
-    permission: unknown
-    twitch: djmariio
-
-  - name: Windah Basudara
-    lang: id
-    permission: unknown
-    youtube: "@windahbasudara"
-
-  - name: MontanaBlack
-    lang: de
-    permission: unknown
-    twitch: montanablack88
-
-  - name: Trymacs
-    lang: de
-    permission: unknown
-    twitch: trymacs
-
-  - name: CarryMinati
+  # ── 🇮🇳 INDIA (Desi Mode) ────────────────────────────────────────────
+  - name: CarryMinati         # 43.8M GTA VI YouTube views; launch stream 18M
     lang: hi
     permission: unknown
     youtube: "@CarryisLive"
 
-  # Add more like this (youtube: "@handle" or "channel/UC…", twitch: login):
-  # - name: Techno Gamerz
-  #   lang: hi
+  - name: Mythpat             # launch stream 19M views, 125K peak (#1 India)
+    lang: hi
+    permission: unknown
+    youtube: "@Mythpat"
+
+  - name: Techno Gamerz       # "MY FIRST DAY IN VICE CITY" video: 37M views
+    lang: hi
+    permission: unknown
+    youtube: "@TechnoGamerzOfficial"
+    youtube_videos: true
+
+  - name: Live Insaan         # GTA VI streams 5.3M + 2.7M
+    lang: hi
+    permission: unknown
+    youtube: "@LiveInsaan"
+
+  - name: GamerFleet          # first GTA VI stream 4.3M
+    lang: hi
+    permission: unknown
+    youtube: "@GamerFleet"
+
+  - name: BeastBoyShub        # GTA 6 Part 1/2 videos: 1.7M / 1.0M
+    lang: hi
+    permission: unknown
+    youtube: "@BeastBoyShub"
+    youtube_videos: true
+
+  # ── Bench: strong GTA VI numbers, not active right now (uncomment to add) ──
+  # - name: Windah Basudara   # 49.65M GTA VI YouTube views (#3), Indonesian
+  #   lang: id
   #   permission: unknown
-  #   youtube: "@handle"
+  #   youtube: "@windahbasudara"
+  # - name: IlloJuan          # 562K peak day 1 (highest), Spanish
+  #   lang: es
+  #   permission: unknown
+  #   twitch: illojuan
+  # - name: Rubius            # top-10 hours watched day 1, Spanish
+  #   lang: es
+  #   permission: unknown
+  #   twitch: rubius
+  # - name: DjMaRiiO          # 33.8M GTA VI YouTube views, Spanish
+  #   lang: es
+  #   permission: unknown
+  #   twitch: djmariio
+  # - name: xQc               # top-10 hours watched day 1 (Twitch/Kick)
+  #   lang: en
+  #   permission: unknown
+  #   twitch: xqc

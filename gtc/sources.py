@@ -16,6 +16,7 @@ Phase 3 (moment finder) picks up 'new' sources in priority order.
 from __future__ import annotations
 
 import json
+import re
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -85,10 +86,19 @@ def set_permission(db: DB, name: str, perm: str) -> str:
 
 # ---------- helpers ----------------------------------------------------
 
+GTA_VI = re.compile(r"\bgta ?(6|vi)\b|grand theft auto (6|vi)\b|leonida|vice city|\blucia\b", re.I)
+GTA_OLD = re.compile(r"\bgta ?(5|v|iv|4|online|sa)\b|grand theft auto (v|iv|san andreas|online)\b"
+                     r"|\bgta ?rp\b|fivem|\brp\b", re.I)
+
+
 def is_gta(*texts: str | None) -> bool:
-    kws = settings()["sources"]["keywords"]
+    """GTA VI only: a clear VI marker wins; GTA 5 / Online / RP titles are skipped."""
     blob = " ".join(t for t in texts if t).lower()
-    return any(k in blob for k in kws)
+    if GTA_VI.search(blob):
+        return True
+    if GTA_OLD.search(blob):
+        return False
+    return any(k in blob for k in settings()["sources"]["keywords"])
 
 
 def gta_segments(info: dict) -> list[list[float]]:
@@ -137,8 +147,16 @@ Fetcher = Callable[..., object]
 def _scan_youtube(db, s, perm, res, flat_list, info):
     cfg = settings()["sources"]
     handle = s["youtube"].lstrip("/")
-    url = f"https://www.youtube.com/{handle}/streams"
-    for e in flat_list(url, cfg["max_vods_per_streamer"]):
+    # Some creators upload their GTA VI sessions as videos instead of streaming them.
+    tabs = ["streams"] + (["videos"] if s.get("youtube_videos") else [])
+    entries = []
+    for tab in tabs:
+        try:
+            entries += flat_list(f"https://www.youtube.com/{handle}/{tab}", cfg["max_vods_per_streamer"])
+        except ytdlp.YtdlpError as e:
+            if "does not have a" not in str(e):   # e.g. a channel with no streams tab
+                raise
+    for e in entries:
         vid = e.get("id")
         if not vid or not is_gta(e.get("title")):
             continue
