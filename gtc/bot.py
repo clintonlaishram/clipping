@@ -31,7 +31,7 @@ log = logging.getLogger("gtc.bot")
 COMMANDS = ["approve", "reject", "title", "caption", "schedule", "bleep", "unbleep",
             "addword", "bleepstyle", "spicy", "safe", "pause", "resume", "queue",
             "stats", "help", "start", "sources", "allow", "campaign", "block",
-            "unknown", "watchlist", "captions", "bleeplevel", "layout"]
+            "unknown", "watchlist", "captions", "bleeplevel", "layout", "dropped", "force"]
 
 
 def keyboard(clip_id: int) -> InlineKeyboardMarkup:
@@ -115,16 +115,36 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 # ---------- background job: render + send for review --------------------
 
-def _rerender(db: DB, clip) -> None:
+def _rerender(db: DB, clip) -> dict | None:
+    """Render, then run the quality & safety gate. Returns the gate result."""
+    from . import qa
     from .edit import render
     src = clip["raw_path"]
     if not src or not Path(src).exists():
         db.update_clip(clip["id"], status="failed")
         db.log(clip["id"], "render_failed", "raw source missing")
-        return
+        return None
     out = render(db, clip["id"])
-    db.update_clip(clip["id"], video_path=str(out), status="ready")
+    db.update_clip(clip["id"], video_path=str(out))
     db.log(clip["id"], "rendered")
+    result = qa.check(db, clip["id"], out, full=not clip["checked"])
+    if result["verdict"] == "drop":
+        db.update_clip(clip["id"], status="dropped",
+                       reject_reason="auto: " + "; ".join(result["reasons"])[:200])
+    elif result["verdict"] == "fix":
+        # one automatic retry, matched to the problem
+        fix = {"status": "rerender", "fix_attempts": (clip["fix_attempts"] or 0) + 1, "checked": 0}
+        reasons = " ".join(result["reasons"])
+        if "caption" in reasons:
+            fix["prepared"] = 0            # redo transcript → captions → bleeps
+        if "layout" in reasons or "title" in reasons:
+            lay = json.loads(db.get_clip(clip["id"])["layout_json"] or "{}")
+            lay["type"] = "fit"            # plain full-frame layout
+            fix["layout_json"] = json.dumps(lay)
+        db.update_clip(clip["id"], **fix)
+    else:
+        db.update_clip(clip["id"], status="ready")
+    return result
 
 
 async def tick(ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -132,7 +152,11 @@ async def tick(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     chat_id = secrets().review_chat_id
     for clip in db.clips_with_status("rerender"):
         try:
-            await asyncio.to_thread(_rerender, db, clip)
+            result = await asyncio.to_thread(_rerender, db, clip)
+            if result and result["verdict"] == "drop" and chat_id:
+                await ctx.bot.send_message(
+                    chat_id, f"🛡️ Case #{clip['id']} dropped by the safety gate: "
+                             f"{'; '.join(result['reasons'])[:300]}\n(/dropped to see all)")
         except Exception as e:
             db.update_clip(clip["id"], status="failed")
             db.log(clip["id"], "render_failed", str(e)[:500])

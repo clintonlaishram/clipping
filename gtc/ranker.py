@@ -111,13 +111,27 @@ def rank(source: dict, candidates: list[dict], mode: str = "normal") -> list[dic
     return data["moments"] if data else []
 
 
-def ask(system: str, user: str, schema: dict, label: str = "claude") -> dict | None:
+def ask(system: str, user: str, schema: dict, label: str = "claude",
+        images: list | None = None) -> dict | None:
     """One structured-output request to Claude on the backend set in
     settings.yaml: 'subscription' (Claude Code on your Claude plan) or 'api'.
+    images: optional PNG/JPEG paths shown before the text.
     Returns the parsed JSON, or None if Claude declined."""
     if settings()["moments"].get("backend", "subscription") == "subscription":
-        return _ask_subscription(system, user, schema, label)
-    return _ask_api(system, user, schema, label)
+        return _ask_subscription(system, user, schema, label, images)
+    return _ask_api(system, user, schema, label, images)
+
+
+def _image_blocks(images: list | None) -> list[dict]:
+    import base64
+    from pathlib import Path
+    blocks = []
+    for p in images or []:
+        p = Path(p)
+        media = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
+        blocks.append({"type": "image", "source": {"type": "base64", "media_type": media,
+                                                   "data": base64.b64encode(p.read_bytes()).decode()}})
+    return blocks
 
 
 def claude_cli() -> str:
@@ -129,7 +143,8 @@ def claude_cli() -> str:
     raise RankerError("Claude Code is not installed (see SETUP.md)")
 
 
-def _ask_subscription(system: str, user: str, schema: dict, label: str) -> dict | None:
+def _ask_subscription(system: str, user: str, schema: dict, label: str,
+                      images: list | None = None) -> dict | None:
     """Claude Code headless (`claude -p`): no tools, no project files, JSON out."""
     import os
     import subprocess
@@ -140,19 +155,31 @@ def _ask_subscription(system: str, user: str, schema: dict, label: str) -> dict 
     # credentials — always use the login stored by `claude auth login` (~/.claude).
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("CLAUDE", "ANTHROPIC"))}
-    cmd = [claude_cli(), "-p", "--output-format", "json", "--json-schema", json.dumps(schema),
+    cmd = [claude_cli(), "-p", "--json-schema", json.dumps(schema),
            "--system-prompt", system, "--tools", "", "--model", cfg.get("subscription_model", "opus"),
            "--no-session-persistence", "--setting-sources", ""]
+    if images:   # images go in as a stream-json user message
+        cmd += ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+        stdin = json.dumps({"type": "user", "message": {"role": "user", "content":
+                            _image_blocks(images) + [{"type": "text", "text": user}]}}) + "\n"
+    else:
+        cmd += ["--output-format", "json"]
+        stdin = user
     with tempfile.TemporaryDirectory() as tmp:   # empty dir: no CLAUDE.md / project context
         try:
-            res = subprocess.run(cmd, input=user, capture_output=True, text=True,
+            res = subprocess.run(cmd, input=stdin, capture_output=True, text=True,
                                  timeout=600, cwd=tmp, env=env)
         except subprocess.TimeoutExpired:
             raise RankerError("Claude Code timed out")
     out = res.stdout.strip()
     try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
+        if images:
+            results = [json.loads(l) for l in out.splitlines()
+                       if l.startswith("{") and '"type":"result"' in l.replace(" ", "")]
+            data = results[-1]
+        else:
+            data = json.loads(out)
+    except (json.JSONDecodeError, IndexError):
         raise RankerError(f"Claude Code failed: {(res.stderr or out)[-300:]}")
     if data.get("is_error"):
         msg = str(data.get("result") or data.get("subtype") or "error")
@@ -172,7 +199,8 @@ def _ask_subscription(system: str, user: str, schema: dict, label: str) -> dict 
     return payload
 
 
-def _ask_api(system: str, user: str, schema: dict, label: str) -> dict | None:
+def _ask_api(system: str, user: str, schema: dict, label: str,
+             images: list | None = None) -> dict | None:
     cfg = settings()["moments"]
     key = secrets().anthropic_api_key
     if not key:
@@ -187,7 +215,7 @@ def _ask_api(system: str, user: str, schema: dict, label: str) -> dict | None:
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             output_config={"effort": cfg["claude_effort"],
                            "format": {"type": "json_schema", "schema": schema}},
-            messages=[{"role": "user", "content": user}],
+            messages=[{"role": "user", "content": _image_blocks(images) + [{"type": "text", "text": user}]}],
         )
     except anthropic.AuthenticationError:
         raise RankerError("Claude API key was rejected — check ANTHROPIC_API_KEY in .env")

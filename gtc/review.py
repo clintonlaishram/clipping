@@ -149,7 +149,7 @@ def set_title(db: DB, clip_id: int, text: str) -> str:
     if not text.strip():
         raise ReviewError("Give the new heading. Example: /title 142 Speed LOST IT 💀")
     _editable(db, clip_id)
-    db.update_clip(clip_id, heading=text.strip(), status="rerender")
+    db.update_clip(clip_id, heading=text.strip(), status="rerender", checked=0)
     db.clear_queued_posts(clip_id)
     db.log(clip_id, "title", text)
     return f"✏️ Case #{clip_id} heading updated — re-rendering, the new version will be sent here."
@@ -240,7 +240,7 @@ def queue_text(db: DB) -> str:
 def stats_text(db: DB) -> str:
     counts = db.status_counts()
     total = sum(counts.values())
-    order = ["ready", "in_review", "rerender", "scheduled", "posted", "rejected", "failed"]
+    order = ["ready", "in_review", "rerender", "scheduled", "posted", "rejected", "dropped", "failed"]
     lines = [f"📊 Clips total: {total}"]
     lines += [f"  {s}: {counts[s]}" for s in order if counts.get(s)]
     lines.append(f"Mode: {db.get('mode', 'normal')} · Bleep: {db.get('bleep_style', settings()['bleep']['style'])}")
@@ -260,6 +260,7 @@ HELP = """🎬 GrandTheftClipper commands
 /bleepstyle beep|mute · /bleeplevel light|medium|strict · /addword word
 /layout 142 fit|split|crop|auto — change a clip's layout
 /captions on|off
+/dropped — clips the safety gate stopped · /force 142 — send a HIGH-risk one anyway
 /spicy · /safe — picking mode
 /queue · /stats · /pause · /resume · /whoami
 
@@ -374,6 +375,26 @@ def handle_command(db: DB, cmd: str, args: list[str], now: datetime | None = Non
             raise ReviewError(str(e))
         icon = {"campaign": "💰", "allowed": "✅", "blocked": "⛔", "unknown": "❔"}[perm]
         return f"{icon} {name} → {perm}"
+    if cmd == "dropped":
+        rows = db.conn.execute("SELECT id, streamer, heading, reject_reason FROM clips "
+                               "WHERE status = 'dropped' ORDER BY id DESC LIMIT 10").fetchall()
+        if not rows:
+            return "🛡️ No dropped clips."
+        return "🛡️ Dropped by the safety gate:\n" + "\n".join(
+            f"  • #{r['id']} {r['streamer'] or ''} — {r['heading']}\n    {r['reject_reason']}" for r in rows)
+    if cmd == "force":
+        if not args:
+            raise ReviewError("Example: /force 142")
+        clip = _clip(db, parse_id(args[0]))
+        if clip["status"] != "dropped":
+            raise ReviewError(f"Case #{clip['id']} wasn't dropped.")
+        checks = json.loads(clip["checks_json"] or "{}")
+        if not checks.get("content", {}).get("ok", True):
+            raise ReviewError("Content problems (nudity, gore, minors, hate, personal info, slurs) "
+                              "can't be overridden — they get channels banned.")
+        db.update_clip(clip["id"], status="ready", reject_reason=None)
+        db.log(clip["id"], "forced")
+        return f"⚠️ Case #{clip['id']} sent for review despite HIGH risk — your call."
     if cmd == "captions":
         state = (args[0].lower() if args else "")
         if state not in ("on", "off"):

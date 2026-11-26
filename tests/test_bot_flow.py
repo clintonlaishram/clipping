@@ -45,6 +45,12 @@ def env(tmp_path, monkeypatch):
         telegram_token="x", review_chat_id=CHAT, allowed_user_ids={USER}))
     monkeypatch.setattr(bot, "secrets", config.secrets)
     monkeypatch.setattr(bot, "DATA", tmp_path)
+    import gtc.edit, gtc.render, gtc.ranker
+    from tests.test_qa import CLEAN
+    monkeypatch.setattr(gtc.edit, "DATA", tmp_path)
+    monkeypatch.setattr(gtc.render, "DATA", tmp_path)
+    # never call the real Claude from tests
+    monkeypatch.setattr(gtc.ranker, "ask", lambda *a, **k: dict(CLEAN, phrases=[]))
     db = DB(tmp_path / "t.sqlite3")
     src = make_test_source(tmp_path / "src.mp4", 6)
     cid = db.add_clip(status="rerender", streamer="TEST", raw_path=str(src),

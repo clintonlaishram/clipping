@@ -68,15 +68,27 @@ def _found(out_dir: Path, name: str) -> Path:
 
 def download_audio(url: str, start: float, end: float, name: str,
                    out_dir: Path | None = None) -> Segment:
-    """Audio only for a (possibly hours-long) stretch — for the hype scan."""
+    """Audio for a (possibly hours-long) stretch — for the hype scan.
+
+    Downloads the WHOLE low-bitrate audio track in parallel pieces (fast:
+    ~1 min for 5 h) and cuts the stretch locally. Asking yt-dlp for a section
+    instead makes it stream in real time (> 1 h for a long VOD)."""
+    import subprocess
     out_dir = out_dir or DATA / "audio"
     out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob(f"{glob.escape(name)}.*"):
-        old.unlink()
-    ytdlp.run(url, "-f", "bestaudio[abr<=160]/bestaudio/worst", "--download-sections",
-              f"*{start:.2f}-{end:.2f}", "-o", str(out_dir / f"{name}.%(ext)s"),
-              "--no-playlist", "--no-part", "--force-overwrites", "-q", timeout=3600)
-    hits = sorted(out_dir.glob(f"{glob.escape(name)}.*"))
-    if not hits:
-        raise ytdlp.YtdlpError(f"audio download produced no file for {name}")
-    return Segment(hits[0], start)
+    base = name.rsplit("_", 1)[0] if "_" in name else name
+    full = sorted(out_dir.glob(f"{glob.escape(base)}_full.*"))
+    if not full:
+        ytdlp.run(url, "-f", "ba[abr<=80]/wa/ba/Audio_Only/worst", "-N", "16",
+                  "-o", str(out_dir / f"{base}_full.%(ext)s"), "--no-playlist",
+                  "--no-part", "--force-overwrites", "-q", timeout=3600)
+        full = sorted(out_dir.glob(f"{glob.escape(base)}_full.*"))
+        if not full:
+            raise ytdlp.YtdlpError(f"audio download produced no file for {base}")
+    part = out_dir / f"{name}.m4a"
+    res = subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-to", f"{end:.2f}",
+                          "-i", str(full[0]), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac",
+                          "-b:a", "48k", str(part)], capture_output=True, text=True)
+    if res.returncode != 0:
+        raise ytdlp.YtdlpError(f"audio cut failed: {res.stderr[-200:]}")
+    return Segment(part, start)

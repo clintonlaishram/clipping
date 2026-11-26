@@ -14,8 +14,9 @@ Automated GTA VI streamer-clip pipeline: find moments → edit 9:16 clips →
 | 2 Source finder: watchlist, YouTube/Twitch scan, GTA chapters, segment downloader | ✅ built and running |
 | 3 Moment finder: hype scan, Whisper, Claude ranking (your Claude plan) | ✅ built and running |
 | 4 Editing engine: layouts (title → gameplay → reaction), word-by-word captions, translation, auto-bleep, zoom punch, emoji headings | ✅ built and running |
-| 5 Quality & safety gate | ⏳ next |
-| 6–9 | planned |
+| 5 Quality & safety gate: content (Claude vision), quality (ffmpeg + vision), risk score, auto-fix, drops | ✅ built and running |
+| 6 Auto-posting (YouTube, Instagram, Facebook) | ⏳ next |
+| 7–9 | planned |
 
 ## Layout
 ```
@@ -36,6 +37,7 @@ gtc/
   layout.py   finds the webcam → split (gameplay + reaction) / face crop / fit
   captions.py word-by-word captions, translation (Claude), swear detection + censoring
   edit.py     prepares a clip once (layout, captions, bleeps, punch) and renders it
+  qa.py       safety gate: content, quality and risk checks → drop / fix / pass
 config/watchlist.yaml  streamers to watch + permission (campaign/allowed/unknown/blocked)
 config/settings.yaml   brand colours/fonts, posting slots, bleep style
 config/bleep_words.yaml  swear/slur lists (en, es, pt, hi, de, id) by severity

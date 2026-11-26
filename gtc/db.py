@@ -106,7 +106,8 @@ class DB:
         "clips": {"raw_start": "REAL", "raw_end": "REAL", "transcript_json": "TEXT",
                   "moment_json": "TEXT", "source_id": "INTEGER", "lang": "TEXT",
                   "layout_json": "TEXT", "captions_json": "TEXT", "punch_at": "REAL",
-                  "prepared": "INTEGER DEFAULT 0"},
+                  "prepared": "INTEGER DEFAULT 0", "checked": "INTEGER DEFAULT 0",
+                  "fix_attempts": "INTEGER DEFAULT 0"},
         "sources": {"error": "TEXT", "attempts": "INTEGER DEFAULT 0"},
     }
 
