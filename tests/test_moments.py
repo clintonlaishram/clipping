@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from gtc import download, moments, ranker, signals, sources, transcribe
+from gtc.config import settings
 from gtc.db import DB
 
 
@@ -118,7 +119,7 @@ def test_vod_to_review_clips(env):
     assert clip["status"] == "rerender"
     assert clip["source_start"] == pytest.approx(cand0["abs_start"] + 3.0)
     assert clip["raw_start"] == pytest.approx(3.0)                  # pad inside downloaded file
-    assert clip["raw_end"] - clip["raw_start"] == pytest.approx(17.0)
+    assert clip["raw_end"] - clip["raw_start"] == pytest.approx(max(17.0, settings()["moments"]["min_seconds"]))
     assert clip["risk_level"] == "low"                               # campaign streamer
     assert "#GTA6 #KaiCenat" in clip["caption"]
     assert "?t=" in clip["source_url"]

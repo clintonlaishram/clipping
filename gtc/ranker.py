@@ -22,12 +22,12 @@ transcript with timestamps in seconds relative to the window start, plus how lou
 was (hype score) compared with the rest of the stream. Non-English streams are welcome: they feed \
 the "World Heist" format, where we add translated captions.
 
-Pick the moments that would stop a scroller in the first 2 seconds and pay off before 60 seconds:
+Pick the moments that would stop a scroller in the first 2 seconds and pay off within {max_s} seconds:
 - rage, panic, shock, big wins, fails, chaos, roasts, banter, genuine reactions to GTA VI
 - a clear setup → payoff; the clip must make sense without context
 - start 1–3 s before the action/line that hooks, end right after the payoff or reaction
   (no long tails). Cut at the transcript timestamps so no sentence is cut mid-word.
-- duration between {min_s} and {max_s} seconds
+- duration between {min_s} and {max_s} seconds (aim for about 30 s; include the lead-up and the reaction)
 
 Reject: dead air, menu/loading talk, sponsor reads, quiet story cutscenes, inside jokes that need \
 context, and anything with nudity or sexual content, real-world violence, slurs or hate, \

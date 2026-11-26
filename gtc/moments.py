@@ -148,7 +148,9 @@ def process_source(db: DB, row, rank_fn: Callable = ranker.rank) -> list[int]:
             s = max(0.0, min(float(m["start"]), c["length"]))
             e = max(s, min(float(m["end"]), c["length"] + 2))
             if e - s < cfg["min_seconds"]:
+                # too short: grow forward, then back into the lead-up if the window ends
                 e = min(c["length"] + 2, s + cfg["min_seconds"])
+                s = max(0.0, min(s, e - cfg["min_seconds"]))
             e = min(e, s + cfg["max_seconds"])
             if e - s < cfg["min_seconds"] - 2:
                 continue

@@ -48,6 +48,7 @@ sources:
   min_clip_views: 500       # ignore tiny Twitch clips
   notify_new: true          # Telegram summary when new GTA VI sources appear
   keywords: ["gta", "grand theft auto", "vice city", "leonida", "gtavi", "gta6", "gta 6", "gta vi"]
+  youtube_cookies: "safari"  # browser whose YouTube login gets past the "not a bot" check ("" = off)
   youtube_format: "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b"
 
 moments:
@@ -62,8 +63,8 @@ moments:
   clips_per_source: 3          # best moments turned into clips (max)
   min_hook_score: 6            # Claude's 1–10 hook score needed (viewer-made clips: 1 lower)
   max_clips_per_day: 20        # safety cap on review volume + API cost
-  min_seconds: 12
-  max_seconds: 58
+  min_seconds: 25             # clip length 25–45 s (sweet spot ~30 s)
+  max_seconds: 45
 
 posting:
   youtube_privacy: "public"        # public | unlisted | private
