@@ -48,6 +48,52 @@ def bleep_filter(bleeps: list[list[float]], style: str, duration: float, pad: fl
     return mutes, expr
 
 
+def measure_lufs(src: Path | str, start: float, dur: float) -> float | None:
+    """Integrated loudness (LUFS) of a stretch of audio."""
+    import json as _json
+    res = subprocess.run(["ffmpeg", "-v", "info", "-hide_banner", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}",
+                          "-i", str(src), "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"],
+                         capture_output=True, text=True)
+    txt = res.stderr
+    try:
+        data = _json.loads(txt[txt.rindex("{"): txt.rindex("}") + 1])
+        v = float(data["input_i"])
+        return v if v > -70 else None
+    except (ValueError, KeyError):
+        return None
+
+
+def level_filter(src: Path | str, start: float, dur: float, target: float = -14.0,
+                 max_gain: float = 9.0) -> str:
+    """ONE steady volume change to reach `target` LUFS (capped), then a peak limiter.
+    loudnorm's dynamic mode keeps re-adjusting on short clips — it pumps and drags
+    up the noise of quiet streams, which sounds like distortion / signal loss."""
+    lufs = measure_lufs(src, start, dur)
+    gain = 0.0 if lufs is None else max(-12.0, min(max_gain, target - lufs))
+    return f"volume={gain:.2f}dB,alimiter=limit=0.89:attack=5:release=50:level=disabled,aresample=48000"
+
+
+def find_clanks(src: Path | str, start: float, end: float, factor: float = 6.0) -> list[list[float]]:
+    """Sharp, high-pitched hits (metal clanks, wrench on a pipe) — times relative
+    to `start`. Found as 20 ms bursts above 2.5 kHz that are `factor`× louder
+    than usual for this clip."""
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
+                          "-i", str(src), "-vn", "-ac", "1", "-ar", "24000", "-f", "s16le", "-"],
+                         capture_output=True).stdout
+    a = np.frombuffer(raw, np.int16).astype(np.float32) / 32768
+    if len(a) < 24000:
+        return []
+    sp = np.fft.rfft(a)
+    sp[np.fft.rfftfreq(len(a), 1 / 24000) < 2500] = 0
+    hp = np.fft.irfft(sp, len(a))
+    fr = 480                                                        # 20 ms
+    env = np.sqrt(np.add.reduceat(hp[: len(hp) // fr * fr] ** 2, np.arange(0, len(hp) // fr * fr, fr)) / fr)
+    med = float(np.median(env)) + 1e-6
+    hits = [i * 0.02 for i, e in enumerate(env) if e > factor * med]
+    return [list(w) for w in merge_windows([(t - 0.03, t + 0.07) for t in hits], gap=0.12)]
+
+
 MERGE_GAP = 1.0   # swears less than this apart become ONE beep, not a burst of them
 
 
@@ -128,6 +174,7 @@ def render_branded(
     punch_at: float | None = None,
     tag: str | None = None,
     end_card: bool = True,
+    tame_clanks: bool = False,
     work_dir: Path | None = None,
 ) -> Path:
     """Renders a source segment into a branded 1080×1920 clip.
@@ -194,7 +241,11 @@ def render_branded(
         inputs += ["-f", "lavfi", "-t", f"{dur:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
         a_in = f"[{n_in}:a]"
         n_in += 1
-    achain = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
+    achain = level_filter(src, start, dur) if info["has_audio"] else "aresample=48000"
+    if tame_clanks and info["has_audio"]:
+        ducks = find_clanks(src, start, start + dur)
+        if ducks:
+            achain += "," + ",".join(f"volume=enable='between(t,{a:.3f},{b:.3f})':volume=0.12" for a, b in ducks)
     if mutes:
         achain += "," + mutes
     if beep_expr:

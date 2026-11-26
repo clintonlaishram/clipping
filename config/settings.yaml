@@ -109,3 +109,4 @@ missions:
       - "keep breaking appliances to get you to come see me"
       - "so i sent the rent"
     hashtags: ["#GTA6", "#Mandy", "#GTA6Mandy", "#streamers", "#gaming"]
+    tame_clanks: false           # true = turn down sharp metal clanks (can also catch shouts)

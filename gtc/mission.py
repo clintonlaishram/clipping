@@ -479,7 +479,8 @@ def render_compare(db: DB, clip_id: int) -> Path:
                        start=s["start"], end=s["end"], layout=s.get("layout") or {},
                        captions=s.get("captions") if use_captions else None,
                        caption_level=db.get("bleep_level"), tag=s["tag"],
-                       end_card=i == len(m["segments"]) - 1, work_dir=work / f"p{i}")
+                       end_card=i == len(m["segments"]) - 1, work_dir=work / f"p{i}",
+                       tame_clanks=bool(cfg(m.get("mission", "mandy")).get("tame_clanks", False)))
         parts.append(out)
     final = work / "final.mp4"
     lst = work / "parts.txt"

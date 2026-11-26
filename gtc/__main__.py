@@ -40,6 +40,8 @@ def main(argv: list[str] | None = None) -> None:
     pr.add_argument("--source", type=int, default=None)
     pr.add_argument("--candidates-only", action="store_true",
                     help="show hype windows + transcripts, don't call Claude or make clips")
+    sq = sub.add_parser("sql", help="read-only SELECT on the database (used by /claude)")
+    sq.add_argument("query")
     sc = sub.add_parser("scan")
     sc.add_argument("--only", default=None)
     a = sub.add_parser("add")
@@ -54,6 +56,11 @@ def main(argv: list[str] | None = None) -> None:
     if args.cmd == "bot":
         from .bot import run
         run()
+        return
+
+    if args.cmd == "sql":
+        from .assistant import readonly_query
+        print(readonly_query(args.query))
         return
 
     from .db import DB

@@ -49,6 +49,22 @@ def _ffmpeg_stderr(path: Path, af: str | None = None, vf: str | None = None) -> 
     return subprocess.run(cmd, capture_output=True, text=True).stderr
 
 
+def clip_captions(clip) -> dict:
+    """The clip's captions; for comparisons, every creator's piece joined on one timeline."""
+    caps = json.loads(clip["captions_json"] or "{}") if clip["captions_json"] else {}
+    keys = clip.keys()
+    moment = json.loads(clip["moment_json"] or "{}") if "moment_json" in keys and clip["moment_json"] else {}
+    if moment.get("type") == "compare":                 # captions live on each creator's piece
+        chunks, bleeps, pos = [], [], 0.0
+        for seg in moment.get("segments", []):
+            for ch in (seg.get("captions") or {}).get("chunks", []):
+                chunks.append({**ch, "start": ch["start"] + pos, "end": ch["end"] + pos})
+            bleeps += (seg.get("captions") or {}).get("bleeps", [])
+            pos += seg["end"] - seg["start"]
+        caps = {**caps, "chunks": chunks, "bleeps": bleeps}
+    return caps
+
+
 def technical(path: Path, clip) -> tuple[list[str], dict]:
     s = settings()
     issues: list[str] = []
@@ -87,7 +103,7 @@ def technical(path: Path, clip) -> tuple[list[str], dict]:
     if len(clip["heading"] or "") > 90:
         issues.append("heading too long for a YouTube title")
     words = json.loads(clip["transcript_json"] or "[]") if clip["transcript_json"] else []
-    caps = json.loads(clip["captions_json"] or "{}") if clip["captions_json"] else {}
+    caps = clip_captions(clip)
     if len(words) >= 5 and not caps.get("chunks"):
         issues.append("speech but no captions")
     return issues, m
@@ -169,17 +185,7 @@ VISION_SCHEMA = {
 def vision(clip, sheet: Path, ask=None, duration: float | None = None) -> dict:
     ask = ask or ranker.ask
     words = json.loads(clip["transcript_json"] or "[]") if clip["transcript_json"] else []
-    caps = json.loads(clip["captions_json"] or "{}") if clip["captions_json"] else {}
-    keys = clip.keys()
-    moment = json.loads(clip["moment_json"] or "{}") if "moment_json" in keys and clip["moment_json"] else {}
-    if moment.get("type") == "compare":                 # captions live on each creator's piece
-        chunks, pos = [], 0.0
-        for seg in moment.get("segments", []):
-            for ch in (seg.get("captions") or {}).get("chunks", []):
-                chunks.append({**ch, "start": ch["start"] + pos, "end": ch["end"] + pos})
-            caps.setdefault("bleeps", []).extend((seg.get("captions") or {}).get("bleeps", []))
-            pos += seg["end"] - seg["start"]
-        caps["chunks"] = chunks
+    caps = clip_captions(clip)
     shown = " ".join(w["w"] for c in caps.get("chunks", []) for w in c["words"])
     from collections import Counter
     sev = Counter(b.get("sev", "word") for b in caps.get("bleeps", []))

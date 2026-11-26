@@ -17,7 +17,7 @@ from pathlib import Path
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
-    Application, CallbackQueryHandler, CommandHandler, ContextTypes,
+    Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters,
 )
 
 from . import DATA
@@ -322,6 +322,73 @@ async def on_mandy(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(status_text(DB(), "mandy"))
 
 
+# ---------- /claude: chat with Claude from Telegram ----------------------
+
+async def _claude_reply(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: str) -> None:
+    from .assistant import AssistantError, chat, split
+    msg = update.effective_message
+    chat_id = update.effective_chat.id
+    busy = ctx.bot_data.setdefault("claude_busy", set())
+    if chat_id in busy:
+        await msg.reply_text("⏳ Still thinking about the last question…")
+        return
+    busy.add(chat_id)
+
+    async def typing():
+        while True:
+            try:
+                await ctx.bot.send_chat_action(chat_id, "typing")
+            except Exception:  # noqa: BLE001
+                pass
+            await asyncio.sleep(5)
+    typer = asyncio.create_task(typing())
+    try:
+        answer = await asyncio.to_thread(lambda: chat(DB(), chat_id, text))
+    except AssistantError as e:
+        answer = f"⚠️ {e}"
+    except Exception as e:  # noqa: BLE001
+        log.exception("/claude failed")
+        answer = f"⚠️ /claude failed: {str(e)[:200]}"
+    finally:
+        typer.cancel()
+        busy.discard(chat_id)
+    ids = ctx.bot_data.setdefault("claude_msgs", set())
+    for part in split(answer):
+        sent = await msg.reply_text(part, disable_web_page_preview=True)
+        ids.add(sent.message_id)            # replying to any of these continues the chat
+
+
+async def on_claude(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/claude <message> — ask Claude (read-only: explains, never changes anything).
+    /claude new — start a fresh conversation. Reply to Claude's message to continue."""
+    if not authorized(update):
+        return
+    from .assistant import reset
+    text = (update.effective_message.text or "").split(maxsplit=1)
+    text = text[1].strip() if len(text) > 1 else ""
+    if text.lower() in ("new", "reset", "clear"):
+        reset(DB(), update.effective_chat.id)
+        await update.effective_message.reply_text("🧠 New conversation started. Ask me anything with /claude …")
+        return
+    if not text:
+        await update.effective_message.reply_text(
+            "🧠 Ask me about the channel, e.g.\n/claude why was case 10 flagged?\n"
+            "/claude what's scheduled for tomorrow?\n/claude how does the Mandy finder work?\n"
+            "Reply to my answer to continue · /claude new to start over. I can read everything but "
+            "can't change anything.")
+        return
+    await _claude_reply(update, ctx, text)
+
+
+async def on_reply(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """A reply to one of Claude's messages continues the conversation."""
+    msg = update.effective_message
+    if not msg or not msg.reply_to_message or not authorized(update):
+        return
+    if msg.reply_to_message.message_id in ctx.bot_data.get("claude_msgs", set()):
+        await _claude_reply(update, ctx, msg.text or "")
+
+
 # ---------- background jobs: posting + copyright monitor (Phase 6) -------
 
 def _post_blocking():
@@ -394,6 +461,8 @@ def run() -> None:
     app.add_handler(CommandHandler("scan", on_scan))
     app.add_handler(CommandHandler("delete", on_delete))
     app.add_handler(CommandHandler("mandy", on_mandy))
+    app.add_handler(CommandHandler("claude", on_claude))
+    app.add_handler(MessageHandler(filters.REPLY & filters.TEXT & ~filters.COMMAND, on_reply))
     app.add_handler(CommandHandler(COMMANDS, on_command))
     app.add_handler(CallbackQueryHandler(on_button))
     app.job_queue.run_repeating(tick, interval=settings()["review"]["poll_seconds"], first=3)
