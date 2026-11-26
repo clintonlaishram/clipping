@@ -145,3 +145,11 @@ def test_is_gta_only_matches_gta_vi():
           "GTA 5 RP NOW", "GTA ONLINE heist", "Minecraft"]
     assert all(src.is_gta(t) for t in yes)
     assert not any(src.is_gta(t) for t in no)
+
+
+def test_is_gta_skips_the_old_games():
+    assert not src.is_gta("🎮PLAYING EVERY GTA UNTIL I BEAT IT: Grand Theft Auto: Vice City")
+    assert not src.is_gta("GTA Vice City Definitive Edition")
+    assert not src.is_gta("Grand Theft Auto: San Andreas part 3")
+    assert src.is_gta("Welcome to Vice City! GTA 6 LIVE")
+    assert src.is_gta("Welcome to Vice City!")

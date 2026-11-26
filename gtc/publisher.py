@@ -4,6 +4,7 @@ Also: YouTube copyright/rejection monitor, /claim and /delete."""
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -34,6 +35,10 @@ def texts(clip) -> dict[str, dict]:
     streamer = clip["streamer"] or "the streamer"
     credit = f"🎥 Credit: {streamer}"
     src = clip["source_url"] or ""
+    moment = json.loads(clip["moment_json"] or "{}") if "moment_json" in clip.keys() else {}
+    if moment.get("type") == "compare":                 # credit every creator + their stream
+        credit = "🎥 Credits: " + ", ".join(x["streamer"] for x in moment["segments"])
+        src = " · ".join(x["url"] for x in moment["segments"])
     tags = tags_of(caption) or ["#GTA6"]
     if "#GTA6" not in tags:
         tags.insert(0, "#GTA6")

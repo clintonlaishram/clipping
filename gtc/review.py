@@ -266,6 +266,7 @@ HELP = """🎬 GrandTheftClipper commands
 /delete 142 — remove a posted clip from YouTube & Facebook
 /claim 142 ig note — record a copyright claim (raises that streamer's risk)
 /accounts — which platforms are connected
+/mandy — Mandy mission progress · /mandy build — a 3-creator comparison now · /mandy single — one creator's clip now
 /spicy · /safe — picking mode
 /queue · /stats · /pause · /resume · /whoami
 
@@ -306,6 +307,9 @@ def review_caption(clip) -> str:
         icon = {"split": "📷 facecam split", "crop": "🎯 face crop", "fit": "🖼️ full frame"}.get(lay, lay)
         cl = {"en": "English", "hinglish": "Hinglish"}.get(cap.get("lang"), cap.get("lang") or "none")
         lines.append(f"{icon} · 💬 captions: {cl}")
+    if moment.get("type") == "compare":
+        lines.append("🎭 Same Moment: " + " → ".join(
+            f"{e(x['streamer'])} ({int(x['stream_t'] // 3600)}:{int(x['stream_t'] // 60 % 60):02d}:{int(x['stream_t'] % 60):02d})" for x in moment.get("segments", [])))
     if "format" in keys and clip["format"] == "world_heist":
         lines.append(f"🌍 World Heist — translated from {e(clip['lang'] or '?')}")
     if bleeps:

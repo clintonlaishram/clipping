@@ -161,7 +161,7 @@ def _glow_box(img: Image.Image, box, color, radius: int = 28, blur: int = 18) ->
 
 
 def make_overlay(heading: str, case_no: int, spice: int, out: Path,
-                 watermark_y: int | None = None) -> dict:
+                 watermark_y: int | None = None, tag: str | None = None) -> dict:
     """Top heading block + Wanted Level + watermark. (case_no is no longer drawn —
     the "CASE #" pill was removed; it stays in the signature for callers.)
 
@@ -173,8 +173,18 @@ def make_overlay(heading: str, case_no: int, spice: int, out: Path,
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
 
-    # Wanted Level stars, top-left
-    draw_stars(d, SIDE, SAFE_TOP - 3, max(1, min(6, spice)), size=32, gap=10)
+    # Optional name tag pill (e.g. the streamer in a reaction comparison), then the
+    # Wanted Level stars
+    stars_x = SIDE
+    if tag:
+        tag_font = _font("body", 34)
+        tw = int(measure(d, tag, tag_font))
+        tag_box = (SIDE, SAFE_TOP, SIDE + tw + 48, SAFE_TOP + 62)
+        d.rounded_rectangle(tag_box, radius=31, fill=_hex(c["cyan"]))
+        draw_rich(img, (SIDE + 24, SAFE_TOP + 9), tag, tag_font, _hex(c["dark"]))
+        d = ImageDraw.Draw(img)
+        stars_x = tag_box[2] + 24
+    draw_stars(d, stars_x, SAFE_TOP - 3, max(1, min(6, spice)), size=32, gap=10)
 
     # Heading box
     max_w = W - 2 * SIDE - 60

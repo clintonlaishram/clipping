@@ -112,6 +112,9 @@ def render_branded(
     captions: dict | None = None,
     caption_level: str | None = None,
     punch_at: float | None = None,
+    tag: str | None = None,
+    end_card: bool = True,
+    work_dir: Path | None = None,
 ) -> Path:
     """Renders a source segment into a branded 1080×1920 clip.
 
@@ -131,13 +134,13 @@ def render_branded(
     if dur <= 0.5:
         raise RenderError("Clip is too short")
 
-    work = DATA / "renders" / f"case_{case_no}"
+    work = work_dir or DATA / "renders" / f"case_{case_no}"
     overlay_png = work / "overlay.png"
-    lay = make_overlay(heading, case_no, spice, overlay_png)
+    lay = make_overlay(heading, case_no, spice, overlay_png, tag=tag)
     if (layout or {}).get("type") == "split":
         # keep the watermark off the streamer's face: top-left of the gameplay panel
         lay = make_overlay(heading, case_no, spice, overlay_png,
-                           watermark_y=lay["header_bottom"] + 40)
+                           watermark_y=lay["header_bottom"] + 40, tag=tag)
     end_png = ASSETS / "generated" / "end_card.png"
     if not end_png.exists():
         make_end_card(end_png)
@@ -165,7 +168,7 @@ def render_branded(
                      f"eof_action=pass[captioned]")
         last = "captioned"
         n_in += 1
-    end_t = max(0.0, dur - float(s["brand"]["end_card_seconds"]))
+    end_t = max(0.0, dur - float(s["brand"]["end_card_seconds"])) if end_card else dur + 60
     chain.append(f"[{last}][2:v]overlay=0:0:enable='gte(t,{end_t:.3f})',format=yuv420p[v]")
     vf = ";".join(chain)
 

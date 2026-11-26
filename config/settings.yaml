@@ -72,3 +72,40 @@ posting:
   platform_offsets_min: {yt: 0, ig: 7, fb: 15}   # stagger posts after the slot time
   check_minutes: 1                 # how often the bot looks for due posts
   monitor_hours: 6                 # YouTube copyright/rejection check
+
+# Phase 7 — mission focus: find one story mission in every creator's streams and
+# build reaction-comparison Shorts (same scene, several creators back to back).
+missions:
+  mandy:
+    enabled: true
+    title: "Mandy (rent & kitchen sink)"
+    daily_compare: 1             # 🎭 comparison videos per day (3 creators back to back)
+    daily_single: 2              # single-creator Mandy clips per day
+    creators_per_video: 3
+    seconds_per_creator: 12      # each creator's piece in a comparison
+    single_seconds: 35           # a single-creator Mandy clip
+    # The beat to compare: Jason fixing the kitchen sink while Mandy stands over him
+    # in her bikini. Pieces start `beat_offset` seconds before this line.
+    beat: "what you can learn from a little scrolling on snapmatic"
+    beat_offset: -3              # Mandy steps into view at this line
+    # If the beat line is missed (streamer talking over it), these lines say where it
+    # is: [line, seconds before the beat] — measured on Speed's and Typical Gamer's streams.
+    beat_alts:
+      - ["guess we'll find out", 10]
+      - ["you sure there's nothing blocking this thing", 16]
+      - ["can i use this wrench", 20]
+      - ["how's it going in there", 24]
+    scan_hours: 8                # search at most this far into a stream
+    streams_per_creator: 4       # oldest GTA VI streams/videos checked per creator
+    # Lines spoken in the scene (game dialogue). Two or more within 5 minutes = found.
+    # "door" is the moment Mandy opens the door (the scene's first line).
+    door: "just here for the rent again"
+    anchors:
+      - "just here for the rent again"
+      - "not getting the rent until he fixes my sink"
+      - "i'm not going to jump you"
+      - "not this sink silly the kitchen sink"
+      - "what you can learn from a little scrolling on snapmatic"
+      - "keep breaking appliances to get you to come see me"
+      - "so i sent the rent"
+    hashtags: ["#GTA6", "#Mandy", "#GTA6Mandy", "#streamers", "#gaming"]

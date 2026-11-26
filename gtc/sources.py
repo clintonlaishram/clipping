@@ -86,18 +86,24 @@ def set_permission(db: DB, name: str, perm: str) -> str:
 
 # ---------- helpers ----------------------------------------------------
 
-GTA_VI = re.compile(r"\bgta ?(6|vi)\b|grand theft auto (6|vi)\b|leonida|vice city|\blucia\b", re.I)
-GTA_OLD = re.compile(r"\bgta ?(5|v|iv|4|online|sa)\b|grand theft auto (v|iv|san andreas|online)\b"
-                     r"|\bgta ?rp\b|fivem|\brp\b", re.I)
+GTA_VI = re.compile(r"\bgta ?(6|vi)\b|grand theft auto:? ?(6|vi)\b", re.I)
+# the older games (incl. "Grand Theft Auto: Vice City" from 2002) and GTA 5 / Online / RP
+GTA_OLD = re.compile(r"grand theft auto:? ?(iii|3|iv|4|v|5|vice city|san andreas|liberty city|online)\b"
+                     r"|\bgta:? ?(iii|3|iv|4|v|5|vc|sa|vice city|san andreas|online|rp)\b"
+                     r"|every gta|fivem|\brp\b", re.I)
+GTA_VI_PLACES = re.compile(r"leonida|vice city|\blucia\b", re.I)
 
 
 def is_gta(*texts: str | None) -> bool:
-    """GTA VI only: a clear VI marker wins; GTA 5 / Online / RP titles are skipped."""
+    """GTA VI only: "GTA 6/VI" wins; older games / GTA 5 / Online / RP are skipped;
+    then GTA VI places and the keywords."""
     blob = " ".join(t for t in texts if t).lower()
     if GTA_VI.search(blob):
         return True
     if GTA_OLD.search(blob):
         return False
+    if GTA_VI_PLACES.search(blob):
+        return True
     return any(k in blob for k in settings()["sources"]["keywords"])
 
 

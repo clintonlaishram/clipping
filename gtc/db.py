@@ -80,6 +80,34 @@ CREATE TABLE IF NOT EXISTS events (
     detail   TEXT,
     at       TEXT NOT NULL
 );
+
+-- Phase 7: a specific story mission (e.g. Mandy) located inside creators' streams
+CREATE TABLE IF NOT EXISTS mission_scans (
+    mission   TEXT NOT NULL,
+    url       TEXT NOT NULL,
+    streamer  TEXT,
+    status    TEXT NOT NULL,          -- found | not_found | error
+    method    TEXT,                   -- captions | whisper
+    scanned_s REAL,                   -- seconds of the stream searched
+    note      TEXT,
+    at        TEXT NOT NULL,
+    PRIMARY KEY (mission, url)
+);
+CREATE TABLE IF NOT EXISTS mission_hits (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    mission   TEXT NOT NULL,
+    streamer  TEXT NOT NULL,
+    lang      TEXT,
+    platform  TEXT,
+    url       TEXT NOT NULL,
+    title     TEXT,
+    t_anchor  REAL NOT NULL,          -- stream second where the scene's key line is said
+    anchors   TEXT,                   -- which lines matched (JSON)
+    method    TEXT,
+    used      INTEGER DEFAULT 0,      -- how many comparison videos used it
+    at        TEXT NOT NULL,
+    UNIQUE (mission, url)
+);
 """
 
 
@@ -110,6 +138,7 @@ class DB:
                   "fix_attempts": "INTEGER DEFAULT 0"},
         "sources": {"error": "TEXT", "attempts": "INTEGER DEFAULT 0"},
         "posts": {"attempts": "INTEGER DEFAULT 0", "next_try": "TEXT"},
+        "mission_hits": {"t_beat": "REAL", "used_single": "INTEGER DEFAULT 0"},
     }
 
     def _migrate(self) -> None:

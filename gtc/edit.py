@@ -52,6 +52,9 @@ def prepare(db: DB, clip) -> None:
 
 def render(db: DB, clip_id: int) -> Path:
     clip = db.get_clip(clip_id)
+    if clip["format"] == "compare":                     # 🎭 multi-creator reaction comparison
+        from .mission import render_compare
+        return render_compare(db, clip_id)
     if not clip["prepared"]:
         prepare(db, clip)
         clip = db.get_clip(clip_id)

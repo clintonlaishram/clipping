@@ -246,6 +246,79 @@ async def process_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         log.info("processed source %s (%s): %d clips", row["id"], row["streamer"], len(ids))
 
 
+# ---------- background jobs: mission focus (Phase 7) ----------------------
+
+def _mission_scan_blocking():
+    from .mission import active, scan_next
+    db = DB()
+    return [m for m in (scan_next(db, mission) for mission in active()) if m]
+
+
+def _mission_build_blocking(force_kind: str | None = None):
+    """Tops up today's mission clips (1 comparison + 2 singles by default) — at most
+    one new clip per kind per run. force_kind builds one of that kind now."""
+    from .mission import KINDS, active, build, built_today, daily_target
+    db = DB()
+    made = []
+    for mission in active():
+        for kind in KINDS:
+            if force_kind == kind or (force_kind is None and
+                                      built_today(db, mission, kind) < daily_target(mission, kind)):
+                cid = build(db, mission, kind=kind)
+                if cid:
+                    made.append((mission, cid))
+    return made
+
+
+async def mission_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Searches one stream for the mission scene, then tops up today's comparisons."""
+    db: DB = ctx.bot_data["db"]
+    if rv.is_paused(db) or ctx.bot_data.get("mission_busy"):
+        return
+    ctx.bot_data["mission_busy"] = True
+    chat_id = secrets().review_chat_id
+    try:
+        found = await asyncio.to_thread(_mission_scan_blocking)
+        made = await asyncio.to_thread(_mission_build_blocking)
+    except Exception as e:
+        log.exception("mission job failed")
+        if chat_id and any(k in str(e) for k in ("logged in", "usage limit")):
+            await ctx.bot.send_message(chat_id, f"⚠️ Mission finder: {e}")
+        return
+    finally:
+        ctx.bot_data["mission_busy"] = False
+    for m in found:
+        log.info(m)
+        if chat_id:
+            await ctx.bot.send_message(chat_id, m)
+    for mission, cid in made:
+        log.info("mission %s: built comparison Case #%s", mission, cid)
+
+
+async def on_mandy(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/mandy — progress · /mandy build — a comparison now · /mandy single — a single-creator clip now."""
+    if not authorized(update):
+        return
+    from .mission import status_text
+    args = (update.effective_message.text or "").split()[1:]
+    if args and args[0].lower() in ("build", "single"):
+        kind = "compare" if args[0].lower() == "build" else "single"
+        if ctx.bot_data.get("mission_busy"):
+            await update.effective_message.reply_text("⏳ The mission finder is busy — try again in a few minutes.")
+            return
+        ctx.bot_data["mission_busy"] = True
+        try:
+            await update.effective_message.reply_text("🎭 Building a Mandy clip (downloads + captions, ~3 min)…")
+            made = await asyncio.to_thread(lambda: _mission_build_blocking(force_kind=kind))
+        finally:
+            ctx.bot_data["mission_busy"] = False
+        await update.effective_message.reply_text(
+            f"🎭 Case #{made[0][1]} is rendering — it'll arrive here for review." if made else
+            "Not enough creators found yet (or every combination is used). /mandy shows progress.")
+        return
+    await update.effective_message.reply_text(status_text(DB(), "mandy"))
+
+
 # ---------- background jobs: posting + copyright monitor (Phase 6) -------
 
 def _post_blocking():
@@ -317,11 +390,14 @@ def run() -> None:
     app.add_handler(CommandHandler("whoami", on_whoami))
     app.add_handler(CommandHandler("scan", on_scan))
     app.add_handler(CommandHandler("delete", on_delete))
+    app.add_handler(CommandHandler("mandy", on_mandy))
     app.add_handler(CommandHandler(COMMANDS, on_command))
     app.add_handler(CallbackQueryHandler(on_button))
     app.job_queue.run_repeating(tick, interval=settings()["review"]["poll_seconds"], first=3)
     app.job_queue.run_repeating(scan_job, interval=settings()["sources"]["scan_minutes"] * 60,
                                 first=90, job_kwargs={"max_instances": 1, "coalesce": True})
+    app.job_queue.run_repeating(mission_job, interval=10 * 60, first=240,
+                                job_kwargs={"max_instances": 1, "coalesce": True})
     post_cfg = settings().get("posting", {})
     app.job_queue.run_repeating(post_job, interval=post_cfg.get("check_minutes", 1) * 60, first=30,
                                 job_kwargs={"max_instances": 1, "coalesce": True})

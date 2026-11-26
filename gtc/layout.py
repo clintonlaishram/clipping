@@ -86,3 +86,51 @@ def decide(path: Path | str, start: float, end: float) -> dict:
     cam_x = int(np.clip(cx - cw // 2, 0, W - cw))
     cam_y = int(np.clip(cy - ch // 2, 0, H - ch))
     return {"type": "split", "src": [W, H], "cam": [cam_x, cam_y, cw, ch], "face": list(face)}
+
+
+# ---------- webcam box by vision (small / side-on facecams) -------------
+
+CAM_SYSTEM = ("You look at one frame of a video-game livestream. Find the streamer's WEBCAM overlay — the "
+              "rectangle showing the real person (not a game character, not chat, not alerts). Give its box "
+              "as percentages of the frame width/height (0–100), tight around the webcam rectangle.")
+CAM_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["has_webcam", "x", "y", "w", "h"],
+              "properties": {"has_webcam": {"type": "boolean"}, "x": {"type": "number"},
+                             "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}}}
+
+
+def split_from_box(box: tuple[int, int, int, int], W: int, H: int) -> dict:
+    """A split layout whose cam panel (3:2) covers the given webcam box."""
+    x, y, w, h = box
+    cx, cy = x + w / 2, y + h / 2
+    cw = max(w * 1.08, h * 1.08 * CAM_ASPECT)          # a little margin, widen to 3:2
+    cw = min(cw, W)
+    ch = min(cw / CAM_ASPECT, H)
+    cam_x = int(np.clip(cx - cw / 2, 0, W - cw))
+    cam_y = int(np.clip(cy - ch / 2, 0, H - ch))
+    return {"type": "split", "src": [W, H], "cam": [cam_x, cam_y, int(cw), int(ch)], "face": None,
+            "by": "vision"}
+
+
+def find_webcam(path: Path | str, start: float, end: float, ask=None) -> dict | None:
+    """Asks Claude where the webcam is on a frame from the middle of the clip.
+    Returns a split layout, or None if there's no webcam."""
+    import tempfile
+    t = start + (end - start) / 2
+    with tempfile.TemporaryDirectory() as tmp:
+        jpg = Path(tmp) / "frame.jpg"
+        res = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", str(path), "-frames:v", "1",
+                              "-vf", "scale=1280:-2", "-q:v", "3", str(jpg)], capture_output=True)
+        if res.returncode != 0 or not jpg.exists():
+            return None
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                "stream=width,height", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+        W, H = (int(v) for v in probe.stdout.strip().split(",")[:2])
+        if ask is None:
+            from .ranker import ask
+        r = ask(CAM_SYSTEM, "Where is the streamer's webcam in this frame?", CAM_SCHEMA, "webcam", images=[jpg])
+    if not r or not r.get("has_webcam") or r["w"] < 3 or r["h"] < 3:
+        return None
+    box = (int(r["x"] / 100 * W), int(r["y"] / 100 * H), int(r["w"] / 100 * W), int(r["h"] / 100 * H))
+    if box[2] * box[3] > 0.5 * W * H:                    # "webcam" covering the frame = camera stream
+        return {"type": "crop", "src": [W, H], "face_cx": box[0] + box[2] // 2}
+    return split_from_box(box, W, H)
