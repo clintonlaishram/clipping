@@ -164,7 +164,7 @@ def _scan_youtube(db, s, perm, res, flat_list, info):
                 raise
     for e in entries:
         vid = e.get("id")
-        if not vid or not is_gta(e.get("title")):
+        if not vid or not _youtube_is_gta(db, vid, e.get("title"), info):
             continue
         live = e.get("live_status") in ("is_live", "is_upcoming")
         existing = _get(db, "youtube", vid)
@@ -187,6 +187,27 @@ def _scan_youtube(db, s, perm, res, flat_list, info):
                       status="live" if live else "new",
                       priority=priority(perm, "live" if live else "vod", None))
         res.new.append(row)
+
+
+def _youtube_is_gta(db, vid: str, title: str | None, info) -> bool:
+    """Title first; titles like "AAJ LOOTENGE BANK" say nothing, so then the
+    description + tags decide (answer cached — no re-check every scan)."""
+    if is_gta(title):
+        return True
+    if not title or GTA_OLD.search(title):
+        return False
+    key = f"ytgta:{vid}"
+    cached = db.get(key)
+    if cached:
+        return cached == "1"
+    try:
+        d = info(f"https://www.youtube.com/watch?v={vid}", timeout=120)
+        ok = is_gta(d.get("description"), " ".join(d.get("tags") or []), " ".join(
+            c.get("title", "") for c in d.get("chapters") or []))
+    except ytdlp.YtdlpError:
+        return False                                     # try again next scan
+    db.set(key, "1" if ok else "0")
+    return ok
 
 
 def _twitch_live(login: str, info) -> bool:
