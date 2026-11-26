@@ -304,6 +304,17 @@ async def on_mandy(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     from .mission import status_text
     args = (update.effective_message.text or "").split()[1:]
+    if len(args) >= 2 and args[0].lower() == "redo":
+        from .mission import MissionError, redo
+        try:
+            cid = rv.parse_id(args[1])
+            await update.effective_message.reply_text(f"♻️ Regenerating Case #{cid} from scratch (~3 min)…")
+            new = await asyncio.to_thread(lambda: redo(DB(), cid))
+        except (MissionError, rv.ReviewError) as e:
+            await update.effective_message.reply_text(f"⚠️ {e}")
+            return
+        await update.effective_message.reply_text(f"♻️ Case #{cid} → new Case #{new} is rendering; it'll arrive here.")
+        return
     if args and args[0].lower() in ("build", "single"):
         kind = "compare" if args[0].lower() == "build" else "single"
         if ctx.bot_data.get("mission_busy"):

@@ -386,7 +386,8 @@ def heading_for(names: list[str], quotes: list[str], mission: str, ask=None) -> 
 
 
 def build(db: DB, mission: str = "mandy", ask=None, section_fn=None, tr=None, layout_fn=None,
-          rng: random.Random | None = None, kind: str = "compare", beat_fn=None) -> int | None:
+          rng: random.Random | None = None, kind: str = "compare", beat_fn=None,
+          hit_ids: list[int] | None = None) -> int | None:
     """Creates one mission clip — kind "compare" (several creators back to back) or
     "single" (one creator's full reaction) — with status 'rerender' → the bot
     renders, checks and sends it for review. Returns the clip id, or None if not
@@ -397,7 +398,12 @@ def build(db: DB, mission: str = "mandy", ask=None, section_fn=None, tr=None, la
     else:
         k, length = int(c.get("creators_per_video", 3)), float(c.get("seconds_per_creator", 12))
     offset = float(c.get("beat_offset", -6))
-    combo = pick_combo(db, mission, k, rng, kind=kind)
+    if hit_ids:          # regenerate: exactly these creators, in this order
+        rows = {h["id"]: h for h in db.conn.execute(
+            f"SELECT * FROM mission_hits WHERE id IN ({','.join('?' * len(hit_ids))})", hit_ids)}
+        combo = [rows[i] for i in hit_ids if i in rows]
+    else:
+        combo = pick_combo(db, mission, k, rng, kind=kind)
     if not combo:
         return None
     beats = {}
@@ -453,6 +459,9 @@ def build(db: DB, mission: str = "mandy", ask=None, section_fn=None, tr=None, la
                                                      f"{c.get('title', mission)}: {', '.join(names)}"},
                      "quality": {"ok": True, "note": f"{len(segs)} × {length:.0f}s"}},
     )
+    if hit_ids:
+        db.log(cid, f"mission_{kind}", f"{mission}: regenerated — {', '.join(names)}")
+        return cid
     col = "used" if kind == "compare" else "used_single"
     for h in combo:
         db.conn.execute(f"UPDATE mission_hits SET {col} = {col} + 1 WHERE id=?", (h["id"],))
@@ -461,6 +470,27 @@ def build(db: DB, mission: str = "mandy", ask=None, section_fn=None, tr=None, la
     db.conn.commit()
     db.log(cid, f"mission_{kind}", f"{mission}: {', '.join(names)}")
     return cid
+
+
+def redo(db: DB, clip_id: int, **kw) -> int:
+    """Regenerates a mission clip from scratch: fresh downloads, transcripts,
+    webcam boxes and title, same creators. The old case is closed."""
+    clip = db.get_clip(clip_id)
+    if not clip or clip["format"] != "compare":
+        raise MissionError(f"Case #{clip_id} isn't a Mandy/mission clip.")
+    m = json.loads(clip["moment_json"])
+    for sgm in m["segments"]:
+        Path(sgm["path"]).unlink(missing_ok=True)           # force a fresh download
+    work = DATA / "renders" / f"case_{clip_id}"
+    if work.exists():
+        import shutil
+        shutil.rmtree(work, ignore_errors=True)
+    new = build(db, m.get("mission", "mandy"), kind=m.get("kind", "compare"),
+                hit_ids=[sgm["hit"] for sgm in m["segments"]], **kw)
+    if not new:
+        raise MissionError("Couldn't rebuild — see the bot log.")
+    db.update_clip(clip_id, status="rejected", reject_reason=f"regenerated as Case #{new}")
+    return new
 
 
 def render_compare(db: DB, clip_id: int) -> Path:

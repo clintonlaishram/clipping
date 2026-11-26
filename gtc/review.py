@@ -278,7 +278,7 @@ HELP = """🎬 GrandTheftClipper commands
 /claim 142 ig note — record a copyright claim (raises that streamer's risk)
 /accounts — which platforms are connected
 /claude question — ask Claude about the channel (reply to continue, /claude new to restart)
-/mandy — Mandy mission progress · /mandy build — a 3-creator comparison now · /mandy single — one creator's clip now
+/mandy — Mandy mission progress · /mandy build — a 3-creator comparison now · /mandy single — one creator's clip now · /mandy redo 10 — regenerate a Mandy clip from scratch
 /spicy · /safe — picking mode
 /queue · /stats · /pause · /resume · /whoami
 
