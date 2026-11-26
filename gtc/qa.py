@@ -134,10 +134,14 @@ posts short GTA VI streamer clips to YouTube Shorts, Instagram Reels and Faceboo
 Answer strictly and literally. GTA VI is a mature video game: in-game cartoonish gunfights, car \
 crashes, police chases and game characters are NORMAL and not "gore" or "violence" — only flag \
 gore for graphic real or extremely graphic in-game dismemberment. Flag:
-- nudity: any nudity or sexual content (in-game strip clubs count), even partial
+- nudity: exposed genitals, female nipples or bare buttocks, sexual acts, or in-game strip clubs —
+  even partial. Swimwear / a bikini on its own is NOT nudity: report that as suggestive.
+- suggestive: revealing outfits (bikini, lingerie), suggestive poses or sexual jokes — allowed on the
+  platforms but can be age-restricted or shown to fewer people
 - gore: graphic gore (see above) or REAL-world violence
 - minors: a real child visible on a webcam/IRL in a risky context
-- hate: hateful slurs or hate speech that the bleeps/captions don't already hide
+- hate: hateful slurs or hate speech that viewers can still hear or read. Words listed as BLEEPED
+  are muted in the audio and starred out in the captions — they don't count
 - personal_info: a readable real address, phone number, email, ID, or a phone/PC screen with private info
 - bystander_mocking: the clip mocks a real stranger/bystander (IRL streams)
 - official_footage: the clip is mostly an official Rockstar trailer/promo rather than gameplay
@@ -152,10 +156,10 @@ Give a short note explaining any problem."""
 VISION_SCHEMA = {
     "type": "object",
     "properties": {k: {"type": "boolean"} for k in (
-        "nudity", "gore", "minors", "hate", "personal_info", "bystander_mocking",
+        "nudity", "suggestive", "gore", "minors", "hate", "personal_info", "bystander_mocking",
         "official_footage", "music", "misleading_heading",
         "heading_visible", "captions_ok", "layout_ok")} | {"note": {"type": "string"}},
-    "required": ["nudity", "gore", "minors", "hate", "personal_info", "bystander_mocking",
+    "required": ["nudity", "suggestive", "gore", "minors", "hate", "personal_info", "bystander_mocking",
                  "official_footage", "music", "misleading_heading", "heading_visible",
                  "captions_ok", "layout_ok", "note"],
     "additionalProperties": False,
@@ -166,7 +170,20 @@ def vision(clip, sheet: Path, ask=None, duration: float | None = None) -> dict:
     ask = ask or ranker.ask
     words = json.loads(clip["transcript_json"] or "[]") if clip["transcript_json"] else []
     caps = json.loads(clip["captions_json"] or "{}") if clip["captions_json"] else {}
+    keys = clip.keys()
+    moment = json.loads(clip["moment_json"] or "{}") if "moment_json" in keys and clip["moment_json"] else {}
+    if moment.get("type") == "compare":                 # captions live on each creator's piece
+        chunks, pos = [], 0.0
+        for seg in moment.get("segments", []):
+            for ch in (seg.get("captions") or {}).get("chunks", []):
+                chunks.append({**ch, "start": ch["start"] + pos, "end": ch["end"] + pos})
+            caps.setdefault("bleeps", []).extend((seg.get("captions") or {}).get("bleeps", []))
+            pos += seg["end"] - seg["start"]
+        caps["chunks"] = chunks
     shown = " ".join(w["w"] for c in caps.get("chunks", []) for w in c["words"])
+    from collections import Counter
+    sev = Counter(b.get("sev", "word") for b in caps.get("bleeps", []))
+    bleeped = ", ".join(f"{n}× {k}" for k, n in sev.items())
     speaking = []
     if duration:
         for t in sheet_times(duration):
@@ -181,7 +198,9 @@ def vision(clip, sheet: Path, ask=None, duration: float | None = None) -> dict:
             f"Streamer: {clip['streamer']} · language: {clip['lang']}\n"
             f"Heading: {clip['heading']}\nPost caption: {clip['caption']}\n"
             f"Transcript (original): {' '.join(w['w'] for w in words)[:3000] or '(none)'}\n"
-            f"On-screen captions: {shown[:3000] or '(none)'}")
+            f"On-screen captions: {shown[:3000] or '(none)'}\n"
+            f"BLEEPED (muted in audio, starred in captions): {bleeped or '(none)'} — every slur and "
+            f"swear in the transcript above is among them")
     return ask(VISION_SYSTEM, user, VISION_SCHEMA, label="qa", images=[sheet]) or {}
 
 
@@ -209,7 +228,8 @@ def risk(db: DB, clip, v: dict) -> tuple[int, list[str]]:
         if f in ("music", "sensitive", "bystander", "misleading_risk"):
             pts += 1
             reasons.append(f"AI flag: {f}")
-    for k, label in (("music", "copyrighted music"), ("official_footage", "official Rockstar footage"),
+    for k, label in (("suggestive", "suggestive (may be age-restricted / shown less)"),
+                     ("music", "copyrighted music"), ("official_footage", "official Rockstar footage"),
                      ("bystander_mocking", "mocks a bystander"), ("misleading_heading", "misleading heading")):
         if v.get(k):
             pts += 2 if k in ("official_footage", "music") else 1
@@ -262,6 +282,8 @@ def check(db: DB, clip_id: int, video: Path, ask=None, full: bool = True) -> dic
 
     content_note = "clean" if not (hard or v.get("bystander_mocking") or v.get("misleading_heading")) \
         else ", ".join(hard or [x for x in ("bystander_mocking", "misleading_heading") if v.get(x)])
+    if v.get("suggestive") and not hard:
+        content_note += " · 🩱 suggestive — OK on the platforms, may be age-restricted / reach less"
     if v.get("note") and (hard or vis_issues):
         content_note += f" — {v['note'][:120]}"
     checks = {

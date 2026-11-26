@@ -112,3 +112,12 @@ def test_review_caption_escapes_html(db):
     cap = rv.review_caption(db.get_clip(1))
     assert "&lt;b&gt;bad&lt;/b&gt; &amp; co" in cap
     assert len(cap) <= 1024
+
+
+def test_gate_flagged_clip_needs_confirm(db):
+    cid = db.add_clip(status="in_review", streamer="X", heading="H",
+                      checks_json={"gate_drop": ["nudity / sexual content"]})
+    with pytest.raises(rv.ReviewError, match="confirm"):
+        rv.handle_command(db, "approve", [str(cid)], now=NOW)
+    assert "approved" in rv.handle_command(db, "approve", [str(cid), "confirm"], now=NOW)
+    assert "SAFETY GATE" in rv.review_caption(db.get_clip(cid))

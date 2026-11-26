@@ -57,14 +57,18 @@ def test_clean_clip_passes_with_metrics(env):
 
 
 @pytest.mark.parametrize("flag", ["nudity", "gore", "minors", "hate", "personal_info"])
-def test_hard_content_is_dropped_and_cannot_be_forced(env, flag):
+def test_hard_content_is_flagged_and_needs_confirm(env, flag):
+    """You decide: hard flags still reach review, but approving needs 'confirm'."""
     db, video = env
     cid = add(db)
     res = qa.check(db, cid, video, ask=fake(**{flag: True}))
     assert res["verdict"] == "drop"
     db.update_clip(cid, status="dropped")
-    with pytest.raises(review.ReviewError):
-        review.handle_command(db, "/force", [str(cid)])
+    review.handle_command(db, "/force", [str(cid)])
+    assert db.get_clip(cid)["status"] == "ready"
+    with pytest.raises(review.ReviewError, match="confirm"):
+        review.handle_command(db, "/approve", [str(cid)])
+    assert "approved" in review.handle_command(db, "/approve", [str(cid), "confirm"])
 
 
 def test_risk_points_add_up_to_high(env):

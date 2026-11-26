@@ -130,8 +130,11 @@ def _rerender(db: DB, clip) -> dict | None:
     db.log(clip["id"], "rendered")
     result = qa.check(db, clip["id"], out, full=not clip["checked"])
     if result["verdict"] == "drop":
-        db.update_clip(clip["id"], status="dropped",
-                       reject_reason="auto: " + "; ".join(result["reasons"])[:200])
+        # You decide: the clip still goes to review, marked, and approving it needs "confirm".
+        checks = json.loads(db.get_clip(clip["id"])["checks_json"] or "{}")
+        checks["gate_drop"] = result["reasons"]
+        db.update_clip(clip["id"], status="ready", checks_json=checks)
+        db.log(clip["id"], "gate_flagged", "; ".join(result["reasons"])[:200])
     elif result["verdict"] == "fix":
         # one automatic retry, matched to the problem
         fix = {"status": "rerender", "fix_attempts": (clip["fix_attempts"] or 0) + 1, "checked": 0}
@@ -156,8 +159,8 @@ async def tick(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             result = await asyncio.to_thread(_rerender, db, clip)
             if result and result["verdict"] == "drop" and chat_id:
                 await ctx.bot.send_message(
-                    chat_id, f"🛡️ Case #{clip['id']} dropped by the safety gate: "
-                             f"{'; '.join(result['reasons'])[:300]}\n(/dropped to see all)")
+                    chat_id, f"🛑 Case #{clip['id']} was flagged by the safety gate "
+                             f"({'; '.join(result['reasons'])[:200]}) — sending it anyway so you can decide.")
         except Exception as e:
             db.update_clip(clip["id"], status="failed")
             db.log(clip["id"], "render_failed", str(e)[:500])

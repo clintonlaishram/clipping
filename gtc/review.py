@@ -116,11 +116,22 @@ def _fmt_when(iso: str) -> str:
 
 # ---------- actions -----------------------------------------------------
 
+def gate_flags(clip) -> list[str]:
+    """Reasons the safety gate would have dropped this clip (empty = it passed)."""
+    checks = json.loads(clip["checks_json"] or "{}")
+    return checks.get("gate_drop", [])
+
+
 def approve(db: DB, clip_id: int, platforms: list[str], when: datetime | None = None,
-            now: datetime | None = None) -> str:
+            now: datetime | None = None, confirm: bool = False) -> str:
     clip = _editable(db, clip_id)
     if clip["status"] == "rerender":
         raise ReviewError(f"Case #{clip_id} is being re-rendered — approve the new version when it arrives.")
+    flags = gate_flags(clip)
+    if flags and not confirm:
+        raise ReviewError(f"🛑 Case #{clip_id} was flagged by the safety gate: {'; '.join(flags)[:200]}.\n"
+                          f"Posting it can get a strike. If you've watched it and still want it: "
+                          f"/approve {clip_id} confirm")
     when = when or next_free_slot(db, now)
     db.update_clip(clip_id, status="scheduled", platforms=",".join(platforms),
                    scheduled_at=when.isoformat(), reject_reason=None)
@@ -285,7 +296,9 @@ def review_caption(clip) -> str:
     checks = json.loads(clip["checks_json"] or "{}")
     bleeps = json.loads(clip["bleeps_json"] or "[]")
     risk_icon = {"low": "🟢", "medium": "🟡", "high": "🔴"}.get(clip["risk_level"], "⚪")
-    lines = [
+    flags = checks.get("gate_drop", [])
+    lines = ([f"🛑 <b>SAFETY GATE WOULD DROP THIS</b>: {e('; '.join(flags)[:150])}",
+              "Watch it carefully — approving needs /approve N confirm", ""] if flags else []) + [
         f"🎬 <b>Case #{clip['id']}</b> — {e(clip['streamer'] or 'unknown')}",
         f"<b>{e(clip['heading'] or '')}</b>",
         f"⭐ Wanted Level: {'★' * (clip['spice'] or 0)}{'☆' * (6 - (clip['spice'] or 0))}",
@@ -334,7 +347,9 @@ def handle_command(db: DB, cmd: str, args: list[str], now: datetime | None = Non
         if any(a.lower() == "now" for a in rest):
             rest = [a for a in rest if a.lower() != "now"]
             when = (now or datetime.now(tz()))
-        return approve(db, parse_id(args[0]), parse_platforms(rest), when=when, now=now)
+        confirm = any(a.lower() == "confirm" for a in rest)
+        rest = [a for a in rest if a.lower() != "confirm"]
+        return approve(db, parse_id(args[0]), parse_platforms(rest), when=when, now=now, confirm=confirm)
     if cmd == "reject":
         return reject(db, parse_id(args[0]), " ".join(args[1:]))
     if cmd == "title":
@@ -398,10 +413,8 @@ def handle_command(db: DB, cmd: str, args: list[str], now: datetime | None = Non
         if clip["status"] != "dropped":
             raise ReviewError(f"Case #{clip['id']} wasn't dropped.")
         checks = json.loads(clip["checks_json"] or "{}")
-        if not checks.get("content", {}).get("ok", True):
-            raise ReviewError("Content problems (nudity, gore, minors, hate, personal info, slurs) "
-                              "can't be overridden — they get channels banned.")
-        db.update_clip(clip["id"], status="ready", reject_reason=None)
+        checks.setdefault("gate_drop", [(clip["reject_reason"] or "dropped").removeprefix("auto: ")])
+        db.update_clip(clip["id"], status="ready", reject_reason=None, checks_json=checks)
         db.log(clip["id"], "forced")
         return f"⚠️ Case #{clip['id']} sent for review despite HIGH risk — your call."
     if cmd == "claim":
