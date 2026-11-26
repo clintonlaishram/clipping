@@ -45,6 +45,7 @@ def login() -> str:
 
 
 def _service():
+    from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
@@ -52,7 +53,16 @@ def _service():
         raise YouTubeError("YouTube not connected — run: python -m gtc youtube-login")
     creds = Credentials.from_authorized_user_file(str(TOKEN), SCOPES)
     if not creds.valid and creds.refresh_token:
-        creds.refresh(Request())
+        try:
+            creds.refresh(Request())
+        except RefreshError as e:
+            if "invalid_grant" not in str(e):
+                raise
+            # While the Google Cloud app is in "Testing", logins expire after 7 days.
+            # Drop the dead token so connected() turns False and approved posts wait
+            # (with a Telegram reminder to log in again) instead of failing.
+            TOKEN.unlink(missing_ok=True)
+            raise YouTubeError("YouTube login expired — run: python -m gtc youtube-login") from e
         TOKEN.write_text(creds.to_json())
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
 

@@ -197,3 +197,23 @@ def test_meta_errors_are_readable(tmp_path, monkeypatch):
         lambda r: httpx.Response(400, json={"error": {"code": 190, "message": "token expired"}})))
     with pytest.raises(meta.MetaError, match="190: token expired"):
         meta.post_facebook(tmp_path, "x", client=c)
+
+
+def test_expired_youtube_login_disconnects(tmp_path, monkeypatch):
+    """Testing-mode Google logins die after 7 days: drop the token so posts wait for a re-login."""
+    from google.auth.exceptions import RefreshError
+    from google.oauth2.credentials import Credentials
+
+    token = tmp_path / "youtube_token.json"
+    token.write_text(json.dumps({"token": "x", "refresh_token": "r", "client_id": "c",
+                                 "client_secret": "s", "expiry": "2020-01-01T00:00:00Z"}))
+    monkeypatch.setattr(youtube, "TOKEN", token)
+
+    def dead(self, request):
+        raise RefreshError("invalid_grant: Token has been expired or revoked.")
+    monkeypatch.setattr(Credentials, "refresh", dead)
+
+    with pytest.raises(youtube.YouTubeError, match="login expired"):
+        youtube._service()
+    assert not token.exists()
+    assert not youtube.connected()

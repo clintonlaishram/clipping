@@ -38,7 +38,7 @@ review:
   # How often (seconds) the bot looks for new clips to send for review.
   poll_seconds: 20
 
-platforms: ["yt", "ig", "fb"]
+platforms: ["yt"]   # Meta account on hold — switch back to ["yt", "ig", "fb"] after meta-login
 
 sources:
   scan_minutes: 20          # how often to look for new streams/clips

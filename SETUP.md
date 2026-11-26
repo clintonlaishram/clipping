@@ -61,6 +61,9 @@ cd ~/Documents/GrandTheftClipper && .venv/bin/python -m gtc bot
    - App name `GrandTheftClipper`, your email as support + developer contact.
    - Audience: **External**.
    - **Test users → Add users**: the Google account that owns your YouTube channel.
+   - **Audience → Publish app → In production.** In *Testing* mode Google expires the
+     login after 7 days and the bot stops uploading. You don't need Google's verification
+     for your own use: you just click past the "unverified app" warning once.
 4. **Credentials → Create credentials → OAuth client ID** → Application type **Desktop app** → Create →
    **Download JSON**. Save it as `config/youtube_client_secret.json` in this project.
 5. Connect:
