@@ -24,14 +24,14 @@ from . import DATA
 from . import review as rv
 from .config import secrets, settings
 from .db import DB
-from .render import RenderError, render_branded
+from .render import make_preview
 
 log = logging.getLogger("gtc.bot")
 
 COMMANDS = ["approve", "reject", "title", "caption", "schedule", "bleep", "unbleep",
             "addword", "bleepstyle", "spicy", "safe", "pause", "resume", "queue",
             "stats", "help", "start", "sources", "allow", "campaign", "block",
-            "unknown", "watchlist"]
+            "unknown", "watchlist", "captions", "bleeplevel", "layout"]
 
 
 def keyboard(clip_id: int) -> InlineKeyboardMarkup:
@@ -116,17 +116,13 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 # ---------- background job: render + send for review --------------------
 
 def _rerender(db: DB, clip) -> None:
+    from .edit import render
     src = clip["raw_path"]
     if not src or not Path(src).exists():
         db.update_clip(clip["id"], status="failed")
         db.log(clip["id"], "render_failed", "raw source missing")
         return
-    out = DATA / "renders" / f"case_{clip['id']}" / "final.mp4"
-    render_branded(
-        src, out, heading=clip["heading"] or "", case_no=clip["id"],
-        spice=clip["spice"] or 3, bleeps=json.loads(clip["bleeps_json"] or "[]"),
-        bleep_style=db.get("bleep_style"), start=clip["raw_start"], end=clip["raw_end"],
-    )
+    out = render(db, clip["id"])
     db.update_clip(clip["id"], video_path=str(out), status="ready")
     db.log(clip["id"], "rendered")
 
@@ -137,7 +133,7 @@ async def tick(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     for clip in db.clips_with_status("rerender"):
         try:
             await asyncio.to_thread(_rerender, db, clip)
-        except RenderError as e:
+        except Exception as e:
             db.update_clip(clip["id"], status="failed")
             db.log(clip["id"], "render_failed", str(e)[:500])
             if chat_id:
@@ -149,11 +145,10 @@ async def tick(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not path.exists():
             db.update_clip(clip["id"], status="rerender")
             continue
-        if path.stat().st_size > 49 * 1024 * 1024:
-            db.update_clip(clip["id"], status="failed")
-            db.log(clip["id"], "too_big_for_telegram")
-            continue
-        with open(path, "rb") as f:
+        preview = path.with_name("preview.mp4")
+        if not preview.exists() or preview.stat().st_mtime < path.stat().st_mtime:
+            await asyncio.to_thread(make_preview, path, preview)
+        with open(preview, "rb") as f:
             msg = await ctx.bot.send_video(
                 chat_id, video=f, caption=rv.review_caption(clip),
                 parse_mode=ParseMode.HTML, reply_markup=keyboard(clip["id"]),
@@ -235,7 +230,8 @@ def run() -> None:
     if not sec.allowed_user_ids or sec.review_chat_id is None:
         log.warning("Allowed user ids / review chat id not set yet. Send /whoami in your group, "
                     "then fill in .env and restart. Commands are ignored until then.")
-    app = Application.builder().token(sec.telegram_token).build()
+    app = (Application.builder().token(sec.telegram_token)
+           .read_timeout(60).write_timeout(120).media_write_timeout(300).build())
     app.bot_data["db"] = DB()
     app.add_handler(CommandHandler("whoami", on_whoami))
     app.add_handler(CommandHandler("scan", on_scan))

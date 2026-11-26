@@ -1,0 +1,77 @@
+# Words the auto-bleep looks for (lower-case, without accents).
+# Levels in settings.yaml → bleep.level:
+#   light  = bleep slurs only
+#   medium = bleep slurs + strong
+#   strict = bleep everything listed
+# Slurs are ALWAYS bleeped. A clip with 3+ slurs is dropped instead (Phase 5).
+# For non-English clips Claude also flags swear words it hears (any language).
+# Words added from Telegram with /addword count as "strong".
+# Matching: exact word, or the word starts with an entry of 4+ letters
+# ("fuck" also catches "fucking").
+
+slur:
+  - nigga
+  - nigger
+  - faggot
+  - fag
+  - retard
+  - maricon
+  - viado
+  - tranny
+
+strong:
+  # English
+  - fuck
+  - motherfucker
+  - cunt
+  - bitch
+  - pussy
+  - cock
+  # Spanish
+  - puta
+  - puto
+  - pendejo
+  - cono
+  - gilipollas
+  - chingada
+  # Portuguese
+  - caralho
+  - porra
+  - foda
+  - fdp
+  # Hindi / Hinglish
+  - bhenchod
+  - behenchod
+  - madarchod
+  - chutiya
+  - chutiye
+  - bsdk
+  - bhosdike
+  - gaand
+  - lund
+  - bc
+  - mc
+  # German
+  - ficken
+  - hurensohn
+  - fotze
+  # Indonesian
+  - anjing
+  - bangsat
+  - kontol
+  - memek
+
+mild:
+  - shit
+  - damn
+  - ass
+  - dick
+  - bastard
+  - mierda
+  - joder
+  - cabron
+  - merda
+  - scheisse
+  - saala
+  - kamina
+  - anjir

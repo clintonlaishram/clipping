@@ -257,7 +257,9 @@ HELP = """🎬 GrandTheftClipper commands
 /caption 142 text — change the post caption
 /schedule 142 19:30 — post at a time
 /bleep 142 0:31 — add a bleep · /unbleep 142 0:05 — remove
-/bleepstyle beep|mute · /addword word
+/bleepstyle beep|mute · /bleeplevel light|medium|strict · /addword word
+/layout 142 fit|split|crop|auto — change a clip's layout
+/captions on|off
 /spicy · /safe — picking mode
 /queue · /stats · /pause · /resume · /whoami
 
@@ -292,8 +294,14 @@ def review_caption(clip) -> str:
         if moment.get("quote") and moment["quote"].strip().lower() != q.strip().lower():
             q = f"{moment['quote']} → {q}"
         lines.append(f"🗣️ “{e(q[:160])}”")
+    if "layout_json" in keys and clip["layout_json"]:
+        lay = json.loads(clip["layout_json"]).get("type", "fit")
+        cap = json.loads(clip["captions_json"] or "{}") if clip["captions_json"] else {}
+        icon = {"split": "📷 facecam split", "crop": "🎯 face crop", "fit": "🖼️ full frame"}.get(lay, lay)
+        cl = {"en": "English", "hinglish": "Hinglish"}.get(cap.get("lang"), cap.get("lang") or "none")
+        lines.append(f"{icon} · 💬 captions: {cl}")
     if "format" in keys and clip["format"] == "world_heist":
-        lines.append(f"🌍 World Heist ({e(clip['lang'] or '?')}) — translated captions in Phase 4")
+        lines.append(f"🌍 World Heist — translated from {e(clip['lang'] or '?')}")
     if bleeps:
         lines.append(f"🔇 Bleeps: {', '.join(fmt_time(b[0]) for b in bleeps)}")
     if clip["source_url"]:
@@ -366,6 +374,36 @@ def handle_command(db: DB, cmd: str, args: list[str], now: datetime | None = Non
             raise ReviewError(str(e))
         icon = {"campaign": "💰", "allowed": "✅", "blocked": "⛔", "unknown": "❔"}[perm]
         return f"{icon} {name} → {perm}"
+    if cmd == "captions":
+        state = (args[0].lower() if args else "")
+        if state not in ("on", "off"):
+            raise ReviewError("Example: /captions off")
+        db.set("captions", state)
+        return f"💬 Captions {state.upper()} for new renders."
+    if cmd == "bleeplevel":
+        lvl = (args[0].lower() if args else "")
+        if lvl not in ("light", "medium", "strict"):
+            raise ReviewError("Levels: light (slurs only), medium (strong swears), strict (all)")
+        db.set("bleep_level", lvl)
+        return f"🔇 Bleep level: {lvl} (applies to clips prepared from now on)."
+    if cmd == "layout":
+        if len(args) < 2 or args[1].lower() not in ("fit", "split", "crop", "auto"):
+            raise ReviewError("Example: /layout 142 fit   (fit · split · crop · auto)")
+        clip = _editable(db, parse_id(args[0]))
+        kind = args[1].lower()
+        lay = json.loads(clip["layout_json"] or "{}")
+        if kind == "auto":
+            db.update_clip(clip["id"], prepared=0, status="rerender")
+        else:
+            if kind == "split" and not lay.get("cam"):
+                raise ReviewError("No facecam was found in this clip — try fit or crop.")
+            if kind == "crop" and lay.get("face_cx") is None:
+                face = lay.get("face")      # follow the facecam's face, else the centre
+                lay["face_cx"] = face[0] + face[2] // 2 if face else (lay.get("src") or [1920])[0] // 2
+            lay["type"] = kind
+            db.update_clip(clip["id"], layout_json=json.dumps(lay), status="rerender")
+        db.clear_queued_posts(clip["id"])
+        return f"🖼️ Case #{clip['id']} → layout {kind} — re-rendering."
     if cmd == "watchlist":
         from . import sources as src
         lines = ["👀 Watchlist:"]

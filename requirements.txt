@@ -8,3 +8,4 @@ yt-dlp[default]==2026.11.23
 anthropic==2.14.0
 mlx-whisper==0.4.3
 numpy==2.5.5
+opencv-python-headless==4.14.0.94

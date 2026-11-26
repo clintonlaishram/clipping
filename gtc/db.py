@@ -104,7 +104,9 @@ class DB:
     # Columns added after the first release — added in place on old databases.
     MIGRATIONS = {
         "clips": {"raw_start": "REAL", "raw_end": "REAL", "transcript_json": "TEXT",
-                  "moment_json": "TEXT", "source_id": "INTEGER", "lang": "TEXT"},
+                  "moment_json": "TEXT", "source_id": "INTEGER", "lang": "TEXT",
+                  "layout_json": "TEXT", "captions_json": "TEXT", "punch_at": "REAL",
+                  "prepared": "INTEGER DEFAULT 0"},
         "sources": {"error": "TEXT", "attempts": "INTEGER DEFAULT 0"},
     }
 

@@ -47,6 +47,56 @@ def bleep_filter(bleeps: list[list[float]], style: str, duration: float, pad: fl
     return mutes, expr
 
 
+def find_punch(src: Path | str, start: float, end: float) -> float | None:
+    """Second (relative to clip start) of the loudest peak, if it clearly stands out."""
+    from .signals import loudness_per_second
+    import numpy as np
+    loud = loudness_per_second(src)[int(start):int(end) + 1]
+    if len(loud) < 5:
+        return None
+    i = int(np.argmax(loud))
+    if loud[i] - float(np.median(loud)) < 6:      # needs ~6 dB above typical level
+        return None
+    return float(max(0, i - 0.3))
+
+
+def _layout_filter(layout: dict, info: dict, W: int, H: int, fps: int, header_bottom: int,
+                   watermark_y: int) -> tuple[str, int]:
+    """Builds [base] from [0:v]. Returns (filter, caption centre y)."""
+    bg = (f"[bgsrc]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+          f"boxblur=24:2,colorchannelmixer=rr=0.45:gg=0.45:bb=0.45[bg];")
+    kind = (layout or {}).get("type", "fit")
+    sw, sh = info["width"], info["height"]
+    if kind == "split" and layout.get("cam"):
+        # [title] → gameplay (content) → streamer reaction (facecam) at the bottom
+        cx, cy, cw, ch = layout["cam"]
+        cam_h = 720
+        game_y = header_bottom + 20
+        cam_y = H - cam_h
+        game_h = cam_y - game_y
+        # lean the gameplay crop away from the facecam's side
+        gx = "iw-ow" if cx + cw / 2 < sw / 2 else "0"
+        f = (f"[0:v]fps={fps},split=3[bgsrc][camsrc][gamesrc];" + bg +
+             f"[camsrc]crop={cw}:{ch}:{cx}:{cy},scale={W}:{cam_h}[cam];"
+             f"[gamesrc]scale={W}:{game_h}:force_original_aspect_ratio=increase,"
+             f"crop={W}:{game_h}:{gx}:(ih-{game_h})/2[game];"
+             f"[bg][game]overlay=0:{game_y}[t1];[t1][cam]overlay=0:{cam_y}[base]")
+        return f, cam_y          # captions sit on the seam between gameplay and reaction
+    if kind == "crop" and layout.get("face_cx") is not None:
+        scaled_w = int(round(sw * H / sh / 2) * 2)
+        x = int(min(max(layout["face_cx"] * H / sh - W / 2, 0), max(scaled_w - W, 0)))
+        f = f"[0:v]fps={fps},scale={scaled_w}:{H},crop={W}:{H}:{x}:0[base]"
+        return f, int(H * 0.66)
+    # fit: whole frame in the middle, blurred fill
+    area_top = header_bottom + 30
+    area_bottom = watermark_y - 20
+    vid_h = round(W * sh / max(sw, 1) / 2) * 2
+    vid_y = max(area_top, area_top + (area_bottom - area_top - vid_h) // 2)
+    f = (f"[0:v]fps={fps},split=2[bgsrc][fgsrc];" + bg +
+         f"[fgsrc]scale={W}:-2[fg];[bg][fg]overlay=0:{vid_y}[base]")
+    return f, min(vid_y + vid_h + 60, H - 420)
+
+
 def render_branded(
     src: Path | str,
     out: Path | str,
@@ -58,9 +108,19 @@ def render_branded(
     start: float | None = None,
     end: float | None = None,
     bleep_style: str | None = None,
+    layout: dict | None = None,
+    captions: dict | None = None,
+    caption_level: str | None = None,
+    punch_at: float | None = None,
 ) -> Path:
-    """Renders a source segment into a branded 1080×1920 clip ("fit" layout:
-    blurred fill background, full-width video in the middle)."""
+    """Renders a source segment into a branded 1080×1920 clip.
+
+    layout:   {"type": "fit"|"split"|"crop", …} from layout.decide()
+    captions: prepared captions from captions.prepare() (times relative to clip start)
+    punch_at: second (clip-relative) for a quick zoom punch
+    """
+    from .captions import render_sequence
+
     s = settings()
     W, H, fps = s["video"]["width"], s["video"]["height"], s["video"]["fps"]
     src, out = Path(src), Path(out)
@@ -73,55 +133,67 @@ def render_branded(
 
     work = DATA / "renders" / f"case_{case_no}"
     overlay_png = work / "overlay.png"
-    layout = make_overlay(heading, case_no, spice, overlay_png)
+    lay = make_overlay(heading, case_no, spice, overlay_png)
+    if (layout or {}).get("type") == "split":
+        # keep the watermark off the streamer's face: top-left of the gameplay panel
+        lay = make_overlay(heading, case_no, spice, overlay_png,
+                           watermark_y=lay["header_bottom"] + 40)
     end_png = ASSETS / "generated" / "end_card.png"
     if not end_png.exists():
         make_end_card(end_png)
 
-    # Video sits just below the header, centred in the remaining space.
-    area_top = layout["header_bottom"] + 30
-    area_bottom = layout["watermark_y"] - 20
-    vid_h = round(W * info["height"] / max(info["width"], 1) / 2) * 2
-    vid_y = max(area_top, area_top + (area_bottom - area_top - vid_h) // 2)
+    base_f, cap_y = _layout_filter(layout or {}, info, W, H, fps, lay["header_bottom"], lay["watermark_y"])
+    chain = [base_f]
+    last = "base"
+    if punch_at is not None and 0 < punch_at < dur - 0.5:
+        a, b = int(punch_at * fps), int((punch_at + 0.6) * fps)
+        chain.append(f"[base]zoompan=z='if(between(in,{a},{b}),1.1,1)':x='iw/2-(iw/zoom/2)':"
+                     f"y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={fps}[punch]")
+        last = "punch"
 
+    inputs = ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(src),
+              "-loop", "1", "-i", str(overlay_png), "-loop", "1", "-i", str(end_png)]
+    n_in = 3
+    chain.append(f"[{last}][1:v]overlay=0:0[branded]")
+    last = "branded"
+    level = caption_level or s["bleep"]["level"]
+    cap_list = render_sequence(captions or {}, dur, work / "captions", level) if captions else None
+    if cap_list:
+        inputs += ["-f", "concat", "-safe", "0", "-i", str(cap_list)]
+        from .captions import STRIP_H
+        chain.append(f"[{n_in}:v]format=rgba[cap];[{last}][cap]overlay=0:{cap_y - STRIP_H // 2}:"
+                     f"eof_action=pass[captioned]")
+        last = "captioned"
+        n_in += 1
     end_t = max(0.0, dur - float(s["brand"]["end_card_seconds"]))
-    vf = (
-        f"[0:v]fps={fps},split=2[bgsrc][fgsrc];"
-        f"[bgsrc]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
-        f"boxblur=24:2,colorchannelmixer=rr=0.45:gg=0.45:bb=0.45[bg];"
-        f"[fgsrc]scale={W}:-2[fg];"
-        f"[bg][fg]overlay=0:{vid_y}[base];"
-        f"[base][1:v]overlay=0:0[branded];"
-        f"[branded][2:v]overlay=0:0:enable='gte(t,{end_t:.3f})',format=yuv420p[v]"
-    )
+    chain.append(f"[{last}][2:v]overlay=0:0:enable='gte(t,{end_t:.3f})',format=yuv420p[v]")
+    vf = ";".join(chain)
 
     pad = s["bleep"]["padding_ms"] / 1000
     mutes, beep_expr = bleep_filter(bleeps or [], bleep_style or s["bleep"]["style"], dur, pad)
-    a_in = "[0:a]" if info["has_audio"] else "[3:a]"
-    chain = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
-    if mutes:
-        chain += "," + mutes
-    if beep_expr:
-        af = (
-            f"{a_in}{chain}[main];"
-            f"aevalsrc='{beep_expr}':s=48000:d={dur:.3f}[beep];"
-            f"[main][beep]amix=inputs=2:normalize=0:duration=first[a]"
-        )
+    if info["has_audio"]:
+        a_in = "[0:a]"
     else:
-        af = f"{a_in}{chain}[a]"
+        inputs += ["-f", "lavfi", "-t", f"{dur:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+        a_in = f"[{n_in}:a]"
+        n_in += 1
+    achain = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
+    if mutes:
+        achain += "," + mutes
+    if beep_expr:
+        af = (f"{a_in}{achain}[main];aevalsrc='{beep_expr}':s=48000:d={dur:.3f}[beep];"
+              f"[main][beep]amix=inputs=2:normalize=0:duration=first[a]")
+    else:
+        af = f"{a_in}{achain}[a]"
 
-    cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(src),
-           "-loop", "1", "-i", str(overlay_png), "-loop", "1", "-i", str(end_png)]
-    if not info["has_audio"]:
-        cmd += ["-f", "lavfi", "-t", f"{dur:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
-    cmd += ["-filter_complex", vf + ";" + af, "-map", "[v]", "-map", "[a]",
-            "-t", f"{dur:.3f}", "-r", str(fps)]
+    cmd = ["ffmpeg", "-y", "-v", "error"] + inputs + [
+        "-filter_complex", vf + ";" + af, "-map", "[v]", "-map", "[a]",
+        "-t", f"{dur:.3f}", "-r", str(fps)]
     out.parent.mkdir(parents=True, exist_ok=True)
     tail = ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
 
-    encoders = [s["video"]["encoder"], "libx264"]
     last_err = ""
-    for enc in dict.fromkeys(encoders):
+    for enc in dict.fromkeys([s["video"]["encoder"], "libx264"]):
         venc = ["-c:v", enc, "-b:v", s["video"]["bitrate"]]
         if enc == "libx264":
             venc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
@@ -130,6 +202,23 @@ def render_branded(
             return out
         last_err = res.stderr.strip()[-1500:]
     raise RenderError(f"ffmpeg failed: {last_err}")
+
+
+def make_preview(src: Path | str, out: Path | str) -> Path:
+    """Light 720p copy for Telegram review (bots can't upload > 50 MB)."""
+    out = Path(out)
+    res = subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf", "scale=720:1280",
+         "-c:v", "h264_videotoolbox", "-b:v", "2500k", "-c:a", "aac", "-b:a", "128k",
+         "-movflags", "+faststart", str(out)], capture_output=True, text=True)
+    if res.returncode != 0:
+        res = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf", "scale=720:1280",
+             "-c:v", "libx264", "-preset", "veryfast", "-b:v", "2500k", "-c:a", "aac",
+             "-b:a", "128k", "-movflags", "+faststart", str(out)], capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RenderError(f"preview failed: {res.stderr[-300:]}")
+    return out
 
 
 def make_test_source(out: Path | str, seconds: int = 12) -> Path:

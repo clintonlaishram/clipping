@@ -13,8 +13,9 @@ Automated GTA VI streamer-clip pipeline: find moments → edit 9:16 clips →
 | 1 Telegram review bot | ✅ built and tested (needs your bot token) |
 | 2 Source finder: watchlist, YouTube/Twitch scan, GTA chapters, segment downloader | ✅ built and running |
 | 3 Moment finder: hype scan, Whisper, Claude ranking (your Claude plan) | ✅ built and running |
-| 4 Editing engine (animated captions, layouts, translation) | ⏳ next |
-| 5–9 | planned |
+| 4 Editing engine: layouts (title → gameplay → reaction), word-by-word captions, translation, auto-bleep, zoom punch, emoji headings | ✅ built and running |
+| 5 Quality & safety gate | ⏳ next |
+| 6–9 | planned |
 
 ## Layout
 ```
@@ -32,8 +33,12 @@ gtc/
   transcribe.py  Whisper speech-to-text on the Mac GPU (word timestamps)
   ranker.py   Claude picks moments, writes heading/caption/spice (subscription or API)
   moments.py  source → candidates → Claude → clips queued for review
+  layout.py   finds the webcam → split (gameplay + reaction) / face crop / fit
+  captions.py word-by-word captions, translation (Claude), swear detection + censoring
+  edit.py     prepares a clip once (layout, captions, bleeps, punch) and renders it
 config/watchlist.yaml  streamers to watch + permission (campaign/allowed/unknown/blocked)
 config/settings.yaml   brand colours/fonts, posting slots, bleep style
+config/bleep_words.yaml  swear/slur lists (en, es, pt, hi, de, id) by severity
 data/                  database, downloads, renders (not in git)
 scripts/install_autostart.sh   start the bot automatically on login
 tests/                 pytest suite

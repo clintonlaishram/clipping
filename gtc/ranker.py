@@ -104,11 +104,20 @@ def build_user_message(source: dict, candidates: list[dict], mode: str) -> str:
 
 
 def rank(source: dict, candidates: list[dict], mode: str = "normal") -> list[dict]:
-    """Uses the backend set in settings.yaml: 'subscription' (Claude Code
-    logged in with your Claude account) or 'api' (ANTHROPIC_API_KEY)."""
+    cfg = settings()["moments"]
+    system = SYSTEM.format(min_s=cfg["min_seconds"], max_s=cfg["max_seconds"],
+                           max_keep=cfg["clips_per_source"])
+    data = ask(system, build_user_message(source, candidates, mode), SCHEMA, label="ranker")
+    return data["moments"] if data else []
+
+
+def ask(system: str, user: str, schema: dict, label: str = "claude") -> dict | None:
+    """One structured-output request to Claude on the backend set in
+    settings.yaml: 'subscription' (Claude Code on your Claude plan) or 'api'.
+    Returns the parsed JSON, or None if Claude declined."""
     if settings()["moments"].get("backend", "subscription") == "subscription":
-        return rank_subscription(source, candidates, mode)
-    return rank_api(source, candidates, mode)
+        return _ask_subscription(system, user, schema, label)
+    return _ask_api(system, user, schema, label)
 
 
 def claude_cli() -> str:
@@ -120,27 +129,24 @@ def claude_cli() -> str:
     raise RankerError("Claude Code is not installed (see SETUP.md)")
 
 
-def rank_subscription(source: dict, candidates: list[dict], mode: str) -> list[dict]:
-    """Runs Claude Code headless (`claude -p`) on your Claude plan: no tools,
-    no project files, structured JSON output."""
+def _ask_subscription(system: str, user: str, schema: dict, label: str) -> dict | None:
+    """Claude Code headless (`claude -p`): no tools, no project files, JSON out."""
     import os
     import subprocess
     import tempfile
 
     cfg = settings()["moments"]
-    system = SYSTEM.format(min_s=cfg["min_seconds"], max_s=cfg["max_seconds"],
-                           max_keep=cfg["clips_per_source"])
     # Clean environment: never inherit another Claude app/session's settings or
     # credentials — always use the login stored by `claude auth login` (~/.claude).
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("CLAUDE", "ANTHROPIC"))}
-    cmd = [claude_cli(), "-p", "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
+    cmd = [claude_cli(), "-p", "--output-format", "json", "--json-schema", json.dumps(schema),
            "--system-prompt", system, "--tools", "", "--model", cfg.get("subscription_model", "opus"),
            "--no-session-persistence", "--setting-sources", ""]
     with tempfile.TemporaryDirectory() as tmp:   # empty dir: no CLAUDE.md / project context
         try:
-            res = subprocess.run(cmd, input=build_user_message(source, candidates, mode),
-                                 capture_output=True, text=True, timeout=600, cwd=tmp, env=env)
+            res = subprocess.run(cmd, input=user, capture_output=True, text=True,
+                                 timeout=600, cwd=tmp, env=env)
         except subprocess.TimeoutExpired:
             raise RankerError("Claude Code timed out")
     out = res.stdout.strip()
@@ -161,19 +167,17 @@ def rank_subscription(source: dict, candidates: list[dict], mode: str) -> list[d
             payload = json.loads(data.get("result") or "")
         except json.JSONDecodeError:
             raise RankerError("Claude Code returned no structured output")
-    log.info("ranker (subscription): cost-equivalent $%s, %s ms",
+    log.info("%s (subscription): cost-equivalent $%s, %s ms", label,
              data.get("total_cost_usd"), data.get("duration_ms"))
-    return payload["moments"]
+    return payload
 
 
-def rank_api(source: dict, candidates: list[dict], mode: str = "normal") -> list[dict]:
+def _ask_api(system: str, user: str, schema: dict, label: str) -> dict | None:
     cfg = settings()["moments"]
     key = secrets().anthropic_api_key
     if not key:
         raise RankerError("ANTHROPIC_API_KEY is missing in .env")
     client = anthropic.Anthropic(api_key=key, max_retries=3)
-    system = SYSTEM.format(min_s=cfg["min_seconds"], max_s=cfg["max_seconds"],
-                           max_keep=cfg["clips_per_source"])
     try:
         resp = client.beta.messages.create(
             model=cfg["claude_model"],
@@ -182,8 +186,8 @@ def rank_api(source: dict, candidates: list[dict], mode: str = "normal") -> list
             fallbacks="default",
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             output_config={"effort": cfg["claude_effort"],
-                           "format": {"type": "json_schema", "schema": SCHEMA}},
-            messages=[{"role": "user", "content": build_user_message(source, candidates, mode)}],
+                           "format": {"type": "json_schema", "schema": schema}},
+            messages=[{"role": "user", "content": user}],
         )
     except anthropic.AuthenticationError:
         raise RankerError("Claude API key was rejected — check ANTHROPIC_API_KEY in .env")
@@ -194,11 +198,11 @@ def rank_api(source: dict, candidates: list[dict], mode: str = "normal") -> list
     except anthropic.APIConnectionError:
         raise RankerError("Could not reach the Claude API (network)")
     if resp.stop_reason == "refusal":
-        log.warning("ranker refused for %s", source.get("title"))
-        return []
+        log.warning("%s: Claude declined", label)
+        return None
     if resp.stop_reason == "max_tokens":
         raise RankerError("Claude response was cut off (max_tokens)")
     text = next((b.text for b in resp.content if b.type == "text"), "")
     u = resp.usage
-    log.info("ranker usage: in=%s cached=%s out=%s", u.input_tokens, u.cache_read_input_tokens, u.output_tokens)
-    return json.loads(text)["moments"]
+    log.info("%s usage: in=%s cached=%s out=%s", label, u.input_tokens, u.cache_read_input_tokens, u.output_tokens)
+    return json.loads(text)

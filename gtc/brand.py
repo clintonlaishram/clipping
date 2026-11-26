@@ -31,11 +31,84 @@ def _font(kind: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(settings()["brand"]["fonts"][kind], size)
 
 
+# ---------- emoji-aware text (Impact/Arial have no emoji) ---------------
+
+EMOJI_FONT = "/System/Library/Fonts/Apple Color Emoji.ttc"
+_EMOJI_RANGES = ((0x1F000, 0x1FAFF), (0x2600, 0x27BF), (0x2B00, 0x2BFF), (0x1F900, 0x1F9FF))
+
+
+def _is_emoji_char(ch: str) -> bool:
+    o = ord(ch)
+    return any(a <= o <= b for a, b in _EMOJI_RANGES) or o in (0xFE0F, 0x200D)
+
+
+def runs(text: str) -> list[tuple[bool, str]]:
+    """Splits text into (is_emoji, chunk) runs."""
+    out: list[tuple[bool, str]] = []
+    for ch in text:
+        e = _is_emoji_char(ch)
+        if out and out[-1][0] == e:
+            out[-1] = (e, out[-1][1] + ch)
+        else:
+            out.append((e, ch))
+    return out
+
+
+def strip_emoji(text: str) -> str:
+    return " ".join("".join(c for e, c in runs(text) if not e).split())
+
+
+def _emoji_img(seq: str, size: int) -> Image.Image | None:
+    try:
+        f = ImageFont.truetype(EMOJI_FONT, 160)   # Apple emoji only exists at bitmap sizes
+    except OSError:
+        return None
+    seq = seq.replace("‍", "").replace("️", "")
+    if not seq:
+        return None
+    im = Image.new("RGBA", (180 * len(seq), 200), (0, 0, 0, 0))
+    ImageDraw.Draw(im).text((0, 0), seq, font=f, embedded_color=True)
+    bbox = im.getbbox()
+    if not bbox:
+        return None
+    im = im.crop(bbox)
+    return im.resize((max(1, int(im.width * size / im.height)), size), Image.LANCZOS)
+
+
+def measure(draw, text: str, font) -> float:
+    total = 0.0
+    for is_e, chunk in runs(text):
+        if is_e:
+            n = len(chunk.replace("‍", "").replace("️", ""))
+            total += n * font.size * 1.05
+        else:
+            total += draw.textlength(chunk, font=font)
+    return total
+
+
+def draw_rich(img: Image.Image, xy, text: str, font, fill, shadow=None, stroke=0,
+              stroke_fill=None) -> None:
+    """Draws text with inline colour emoji."""
+    d = ImageDraw.Draw(img)
+    x, y = xy
+    for is_e, chunk in runs(text):
+        if is_e:
+            em = _emoji_img(chunk, int(font.size * 0.95))
+            if em:
+                img.alpha_composite(em, (int(x), int(y + font.size * 0.08)))
+                x += em.width + font.size * 0.1
+            continue
+        if shadow:
+            d.text((x + 4, y + 4), chunk, font=font, fill=shadow)
+        d.text((x, y), chunk, font=font, fill=fill, stroke_width=stroke, stroke_fill=stroke_fill)
+        x += d.textlength(chunk, font=font)
+
+
 def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> list[str]:
     words, lines, line = text.split(), [], ""
     for w in words:
         trial = f"{line} {w}".strip()
-        if draw.textlength(trial, font=font) <= max_w:
+        if measure(draw, trial, font) <= max_w:
             line = trial
         else:
             if line:
@@ -52,7 +125,7 @@ def _fit_heading(draw, text: str, max_w: int, max_lines: int = 3):
         font = _font("heading", size)
         lines = _wrap(draw, text, font, max_w)
         if len(lines) <= max_lines and all(
-            draw.textlength(l, font=font) <= max_w for l in lines
+            measure(draw, l, font) <= max_w for l in lines
         ):
             return font, lines
     font = _font("heading", 52)
@@ -87,7 +160,8 @@ def _glow_box(img: Image.Image, box, color, radius: int = 28, blur: int = 18) ->
     img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(blur)))
 
 
-def make_overlay(heading: str, case_no: int, spice: int, out: Path) -> dict:
+def make_overlay(heading: str, case_no: int, spice: int, out: Path,
+                 watermark_y: int | None = None) -> dict:
     """Top heading block + Case # + Wanted Level + watermark.
 
     Returns the layout so the renderer knows where the video area is.
@@ -121,16 +195,14 @@ def make_overlay(heading: str, case_no: int, spice: int, out: Path) -> dict:
     d.rounded_rectangle(box, radius=28, fill=_hex(c["dark"], 235), outline=_hex(c["pink"]), width=6)
     y = top + 20
     for line in lines:
-        lw = d.textlength(line, font=font)
-        x = (W - lw) / 2
-        d.text((x + 4, y + 4), line, font=font, fill=(0, 0, 0, 200))
-        d.text((x, y), line, font=font, fill=_hex(c["white"]))
+        lw = measure(d, line, font)
+        draw_rich(img, ((W - lw) / 2, y), line, font, _hex(c["white"]), shadow=(0, 0, 0, 200))
         y += line_h
 
     # Watermark (left side, above the bottom UI zone)
     wm_font = _font("body", 32)
     handle = s["brand"]["handle"]
-    wm_y = H - SAFE_BOTTOM - 150
+    wm_y = watermark_y if watermark_y is not None else H - SAFE_BOTTOM - 150
     d.text((SIDE + 2, wm_y + 2), handle, font=wm_font, fill=(0, 0, 0, 140))
     d.text((SIDE, wm_y), handle, font=wm_font, fill=_hex(c["white"], 190))
 
