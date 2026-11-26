@@ -1,0 +1,170 @@
+"""Brand kit: renders the GrandTheftClipper overlays as transparent PNGs.
+
+Homebrew's ffmpeg has no drawtext/libass, so all text and graphics are drawn
+with Pillow and laid over the video with ffmpeg's `overlay` filter.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from .config import settings
+
+# Layout constants (1080×1920 canvas). Kept away from the platform UI:
+# top ~120px (status bar / Shorts header), right ~160px (like/comment
+# buttons) and bottom ~380px (caption text + audio label).
+SAFE_TOP = 130
+SAFE_BOTTOM = 380
+SAFE_RIGHT = 160
+SIDE = 60
+
+
+def _hex(c: str, alpha: int = 255) -> tuple[int, int, int, int]:
+    c = c.lstrip("#")
+    return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16), alpha)
+
+
+def _font(kind: str, size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(settings()["brand"]["fonts"][kind], size)
+
+
+def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> list[str]:
+    words, lines, line = text.split(), [], ""
+    for w in words:
+        trial = f"{line} {w}".strip()
+        if draw.textlength(trial, font=font) <= max_w:
+            line = trial
+        else:
+            if line:
+                lines.append(line)
+            line = w
+    if line:
+        lines.append(line)
+    return lines
+
+
+def _fit_heading(draw, text: str, max_w: int, max_lines: int = 3):
+    """Largest font size (96 → 52) at which the heading fits in max_lines."""
+    for size in range(96, 50, -4):
+        font = _font("heading", size)
+        lines = _wrap(draw, text, font, max_w)
+        if len(lines) <= max_lines and all(
+            draw.textlength(l, font=font) <= max_w for l in lines
+        ):
+            return font, lines
+    font = _font("heading", 52)
+    return font, _wrap(draw, text, font, max_w)[:max_lines]
+
+
+def _star(cx: float, cy: float, r_out: float, r_in: float) -> list[tuple[float, float]]:
+    pts = []
+    for i in range(10):
+        r = r_out if i % 2 == 0 else r_in
+        a = -math.pi / 2 + i * math.pi / 5
+        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return pts
+
+
+def draw_stars(draw, x: int, y: int, level: int, size: int = 34, gap: int = 12) -> int:
+    """Draws the 6-star Wanted Level meter. Returns total width."""
+    c = settings()["brand"]["colors"]
+    for i in range(6):
+        cx = x + size + i * (2 * size + gap)
+        pts = _star(cx, y + size, size, size * 0.45)
+        if i < level:
+            draw.polygon(pts, fill=_hex(c["orange"]), outline=_hex(c["white"]))
+        else:
+            draw.polygon(pts, fill=(0, 0, 0, 120), outline=_hex(c["white"], 160))
+    return 6 * (2 * size) + 5 * gap
+
+
+def _glow_box(img: Image.Image, box, color, radius: int = 28, blur: int = 18) -> None:
+    glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(glow).rounded_rectangle(box, radius=radius, outline=color, width=10)
+    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(blur)))
+
+
+def make_overlay(heading: str, case_no: int, spice: int, out: Path) -> dict:
+    """Top heading block + Case # + Wanted Level + watermark.
+
+    Returns the layout so the renderer knows where the video area is.
+    """
+    s = settings()
+    W, H = s["video"]["width"], s["video"]["height"]
+    c = s["brand"]["colors"]
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+
+    # Case tag pill
+    tag_font = _font("body", 34)
+    tag = f"CASE #{case_no}"
+    tw = int(d.textlength(tag, font=tag_font))
+    tag_box = (SIDE, SAFE_TOP, SIDE + tw + 48, SAFE_TOP + 62)
+    d.rounded_rectangle(tag_box, radius=31, fill=_hex(c["cyan"]))
+    d.text((SIDE + 24, SAFE_TOP + 9), tag, font=tag_font, fill=_hex(c["dark"]))
+
+    # Stars next to the tag
+    stars_x = tag_box[2] + 24
+    draw_stars(d, stars_x, SAFE_TOP - 3, max(1, min(6, spice)), size=32, gap=10)
+
+    # Heading box
+    max_w = W - 2 * SIDE - 60
+    font, lines = _fit_heading(d, heading.upper(), max_w)
+    line_h = int(font.size * 1.12)
+    top = tag_box[3] + 26
+    box = (SIDE, top, W - SIDE, top + 40 + line_h * len(lines))
+    _glow_box(img, box, _hex(c["pink"], 220))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle(box, radius=28, fill=_hex(c["dark"], 235), outline=_hex(c["pink"]), width=6)
+    y = top + 20
+    for line in lines:
+        lw = d.textlength(line, font=font)
+        x = (W - lw) / 2
+        d.text((x + 4, y + 4), line, font=font, fill=(0, 0, 0, 200))
+        d.text((x, y), line, font=font, fill=_hex(c["white"]))
+        y += line_h
+
+    # Watermark (left side, above the bottom UI zone)
+    wm_font = _font("body", 32)
+    handle = s["brand"]["handle"]
+    wm_y = H - SAFE_BOTTOM - 150
+    d.text((SIDE + 2, wm_y + 2), handle, font=wm_font, fill=(0, 0, 0, 140))
+    d.text((SIDE, wm_y), handle, font=wm_font, fill=_hex(c["white"], 190))
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out)
+    return {"header_bottom": box[3], "watermark_y": wm_y}
+
+
+def make_end_card(out: Path) -> None:
+    s = settings()
+    W, H = s["video"]["width"], s["video"]["height"]
+    c = s["brand"]["colors"]
+    img = Image.new("RGBA", (W, H), _hex(c["dark"], 238))
+    d = ImageDraw.Draw(img)
+
+    name_font = _font("heading", 120)
+    for i, word in enumerate(s["brand"]["name"].split()):
+        color = [c["pink"], c["cyan"], c["orange"]][i % 3]
+        w = d.textlength(word, font=name_font)
+        d.text(((W - w) / 2, 560 + i * 140), word, font=name_font, fill=_hex(color))
+
+    sw = 6 * 80 + 5 * 14  # width of draw_stars(size=40, gap=14)
+    img2 = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw_stars(ImageDraw.Draw(img2), int((W - sw) / 2), 1020, 6, size=40, gap=14)
+    img.alpha_composite(img2)
+    d = ImageDraw.Draw(img)
+
+    cta_font = _font("body", 52)
+    cta = s["brand"]["end_card_text"]
+    w = d.textlength(cta, font=cta_font)
+    d.text(((W - w) / 2, 1160), cta, font=cta_font, fill=_hex(c["white"]))
+    h_font = _font("body", 44)
+    w = d.textlength(s["brand"]["handle"], font=h_font)
+    d.text(((W - w) / 2, 1250), s["brand"]["handle"], font=h_font, fill=_hex(c["cyan"]))
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out)

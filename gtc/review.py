@@ -1,0 +1,369 @@
+"""Review logic behind the Telegram commands. Pure functions over the DB so
+they can be tested without Telegram."""
+
+from __future__ import annotations
+
+import html
+import json
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from .config import settings
+from .db import DB
+
+PLATFORM_ALIASES = {
+    "yt": "yt", "youtube": "yt", "shorts": "yt",
+    "ig": "ig", "insta": "ig", "instagram": "ig", "reels": "ig",
+    "fb": "fb", "facebook": "fb",
+}
+PLATFORM_NAMES = {"yt": "YouTube Shorts", "ig": "Instagram", "fb": "Facebook"}
+FINAL = {"posted"}
+
+
+class ReviewError(ValueError):
+    """User-facing error; the message is sent back to Telegram as-is."""
+
+
+def tz() -> ZoneInfo:
+    return ZoneInfo(settings()["schedule"]["timezone"])
+
+
+# ---------- parsing -----------------------------------------------------
+
+def parse_id(token: str) -> int:
+    token = token.lstrip("#")
+    if not token.isdigit():
+        raise ReviewError(f"'{token}' is not a clip number. Example: /approve 142")
+    return int(token)
+
+
+def parse_platforms(tokens: list[str]) -> list[str]:
+    if not tokens or tokens == ["all"]:
+        return list(settings()["platforms"])
+    out = []
+    for t in tokens:
+        p = PLATFORM_ALIASES.get(t.lower())
+        if not p:
+            raise ReviewError(f"Unknown platform '{t}'. Use yt, ig, fb or all.")
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def parse_time(token: str) -> float:
+    """'31' → 31.0, '0:31' → 31.0, '1:02.5' → 62.5"""
+    try:
+        parts = [float(p) for p in token.split(":")]
+    except ValueError:
+        raise ReviewError(f"'{token}' is not a time. Example: 0:31")
+    secs = 0.0
+    for p in parts:
+        secs = secs * 60 + p
+    return secs
+
+
+def fmt_time(secs: float) -> str:
+    return f"{int(secs // 60)}:{secs % 60:04.1f}"
+
+
+def _clip(db: DB, clip_id: int):
+    clip = db.get_clip(clip_id)
+    if not clip:
+        raise ReviewError(f"Case #{clip_id} not found.")
+    return clip
+
+
+def _editable(db: DB, clip_id: int):
+    clip = _clip(db, clip_id)
+    if clip["status"] in FINAL:
+        raise ReviewError(f"Case #{clip_id} is already posted.")
+    return clip
+
+
+# ---------- scheduling --------------------------------------------------
+
+def next_free_slot(db: DB, now: datetime | None = None) -> datetime:
+    now = (now or datetime.now(tz())).astimezone(tz())
+    taken = {
+        r["scheduled_at"] for r in db.clips_with_status("scheduled") if r["scheduled_at"]
+    }
+    for day in range(0, 14):
+        date = (now + timedelta(days=day)).date()
+        for slot in settings()["schedule"]["slots"]:
+            h, m = map(int, slot.split(":"))
+            t = datetime(date.year, date.month, date.day, h, m, tzinfo=tz())
+            if t > now and t.isoformat() not in taken:
+                return t
+    return now + timedelta(minutes=5)
+
+
+def at_time(token: str, now: datetime | None = None) -> datetime:
+    """'19:30' → today 19:30 (or tomorrow if already past). 'now' → now."""
+    now = (now or datetime.now(tz())).astimezone(tz())
+    if token.lower() == "now":
+        return now
+    try:
+        h, m = map(int, token.split(":"))
+        t = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    except ValueError:
+        raise ReviewError(f"'{token}' is not a time. Example: /schedule 142 19:30")
+    return t if t > now else t + timedelta(days=1)
+
+
+def _fmt_when(iso: str) -> str:
+    return datetime.fromisoformat(iso).astimezone(tz()).strftime("%a %d %b, %H:%M")
+
+
+# ---------- actions -----------------------------------------------------
+
+def approve(db: DB, clip_id: int, platforms: list[str], when: datetime | None = None,
+            now: datetime | None = None) -> str:
+    clip = _editable(db, clip_id)
+    if clip["status"] == "rerender":
+        raise ReviewError(f"Case #{clip_id} is being re-rendered — approve the new version when it arrives.")
+    when = when or next_free_slot(db, now)
+    db.update_clip(clip_id, status="scheduled", platforms=",".join(platforms),
+                   scheduled_at=when.isoformat(), reject_reason=None)
+    db.queue_posts(clip_id, platforms)
+    db.log(clip_id, "approved", f"{platforms} at {when.isoformat()}")
+    names = ", ".join(PLATFORM_NAMES[p] for p in platforms)
+    return f"✅ Case #{clip_id} approved → {names}\n🕒 {_fmt_when(when.isoformat())}"
+
+
+def reject(db: DB, clip_id: int, reason: str = "") -> str:
+    _editable(db, clip_id)
+    db.update_clip(clip_id, status="rejected", reject_reason=reason or "no reason",
+                   scheduled_at=None)
+    db.clear_queued_posts(clip_id)
+    db.log(clip_id, "rejected", reason)
+    return f"❌ Case #{clip_id} rejected" + (f" — {reason}" if reason else "")
+
+
+def schedule(db: DB, clip_id: int, token: str, now: datetime | None = None) -> str:
+    clip = _editable(db, clip_id)
+    platforms = (clip["platforms"] or ",".join(settings()["platforms"])).split(",")
+    return approve(db, clip_id, platforms, when=at_time(token, now), now=now)
+
+
+def set_title(db: DB, clip_id: int, text: str) -> str:
+    if not text.strip():
+        raise ReviewError("Give the new heading. Example: /title 142 Speed LOST IT 💀")
+    _editable(db, clip_id)
+    db.update_clip(clip_id, heading=text.strip(), status="rerender")
+    db.clear_queued_posts(clip_id)
+    db.log(clip_id, "title", text)
+    return f"✏️ Case #{clip_id} heading updated — re-rendering, the new version will be sent here."
+
+
+def set_caption(db: DB, clip_id: int, text: str) -> str:
+    if not text.strip():
+        raise ReviewError("Give the new caption. Example: /caption 142 Speed did NOT expect that 😭 #GTA6")
+    _editable(db, clip_id)
+    db.update_clip(clip_id, caption=text.strip())
+    db.log(clip_id, "caption", text)
+    return f"📝 Case #{clip_id} caption updated."
+
+
+def _bleeps(clip) -> list[list[float]]:
+    return json.loads(clip["bleeps_json"] or "[]")
+
+
+def add_bleep(db: DB, clip_id: int, token: str, length: float = 0.5) -> str:
+    clip = _editable(db, clip_id)
+    t = parse_time(token)
+    bleeps = sorted(_bleeps(clip) + [[t, t + length]])
+    db.update_clip(clip_id, bleeps_json=bleeps, status="rerender")
+    db.clear_queued_posts(clip_id)
+    return f"🔇 Case #{clip_id}: bleep added at {fmt_time(t)} — re-rendering."
+
+
+def remove_bleep(db: DB, clip_id: int, token: str, tolerance: float = 0.6) -> str:
+    clip = _editable(db, clip_id)
+    t = parse_time(token)
+    before = _bleeps(clip)
+    after = [b for b in before if not (b[0] - tolerance <= t <= b[1] + tolerance)]
+    if len(after) == len(before):
+        raise ReviewError(f"No bleep near {fmt_time(t)} in Case #{clip_id}.")
+    db.update_clip(clip_id, bleeps_json=after, status="rerender")
+    db.clear_queued_posts(clip_id)
+    return f"🔊 Case #{clip_id}: bleep at {fmt_time(t)} removed — re-rendering."
+
+
+def add_word(db: DB, word: str) -> str:
+    word = word.strip().lower()
+    if not word:
+        raise ReviewError("Example: /addword bkl")
+    return f"➕ '{word}' added to the bleep list." if db.add_word(word) else f"'{word}' is already on the list."
+
+
+def set_mode(db: DB, mode: str) -> str:
+    db.set("mode", mode)
+    return {"spicy": "🌶️ Spicy mode ON — higher-energy picks first.",
+            "safe": "🧊 Safe mode ON — lower-risk picks first."}[mode]
+
+
+def set_bleep_style(db: DB, style: str) -> str:
+    style = style.lower()
+    if style not in ("beep", "mute"):
+        raise ReviewError("Styles: beep, mute (sound effects come in Phase 4).")
+    db.set("bleep_style", style)
+    return f"🔇 Bleep style set to {style}."
+
+
+def pause(db: DB) -> str:
+    db.set("paused", "1")
+    return "⏸️ Pipeline paused — nothing new will be sent or posted. /resume to continue."
+
+
+def resume(db: DB) -> str:
+    db.set("paused", "0")
+    return "▶️ Pipeline resumed."
+
+
+def is_paused(db: DB) -> bool:
+    return db.get("paused", "0") == "1"
+
+
+def queue_text(db: DB) -> str:
+    review = db.clips_with_status("in_review", "ready", "rerender")
+    sched = db.clips_with_status("scheduled")
+    lines = [f"📋 Waiting for review: {len(review)}"]
+    lines += [f"  • #{c['id']} {c['streamer'] or ''} — {c['heading']} ({c['status']})" for c in review[:15]]
+    lines.append(f"🕒 Scheduled: {len(sched)}")
+    for c in sorted(sched, key=lambda c: c["scheduled_at"] or "")[:15]:
+        lines.append(f"  • #{c['id']} {_fmt_when(c['scheduled_at'])} → {c['platforms']} — {c['heading']}")
+    if is_paused(db):
+        lines.append("⏸️ Pipeline is PAUSED")
+    return "\n".join(lines)
+
+
+def stats_text(db: DB) -> str:
+    counts = db.status_counts()
+    total = sum(counts.values())
+    order = ["ready", "in_review", "rerender", "scheduled", "posted", "rejected", "failed"]
+    lines = [f"📊 Clips total: {total}"]
+    lines += [f"  {s}: {counts[s]}" for s in order if counts.get(s)]
+    lines.append(f"Mode: {db.get('mode', 'normal')} · Bleep: {db.get('bleep_style', settings()['bleep']['style'])}")
+    lines.append("(View counts arrive in Phase 8.)")
+    return "\n".join(lines)
+
+
+HELP = """🎬 GrandTheftClipper commands
+/approve 142 — post to all platforms (next free slot)
+/approve 142 yt ig — only those platforms
+/approve 142 now — post immediately
+/reject 142 boring — drop it (reason helps tuning)
+/title 142 New heading — re-render with new heading
+/caption 142 text — change the post caption
+/schedule 142 19:30 — post at a time
+/bleep 142 0:31 — add a bleep · /unbleep 142 0:05 — remove
+/bleepstyle beep|mute · /addword word
+/spicy · /safe — picking mode
+/queue · /stats · /pause · /resume · /whoami
+
+🔎 Sources
+/sources — GTA VI streams & clips waiting to be clipped
+/scan — look for new ones now
+/watchlist — streamers being watched
+/campaign name · /allow name · /block name · /unknown name"""
+
+
+# ---------- review message ---------------------------------------------
+
+def review_caption(clip) -> str:
+    """HTML caption for the Telegram review message (≤1024 chars)."""
+    e = html.escape
+    checks = json.loads(clip["checks_json"] or "{}")
+    bleeps = json.loads(clip["bleeps_json"] or "[]")
+    risk_icon = {"low": "🟢", "medium": "🟡", "high": "🔴"}.get(clip["risk_level"], "⚪")
+    lines = [
+        f"🎬 <b>Case #{clip['id']}</b> — {e(clip['streamer'] or 'unknown')}",
+        f"<b>{e(clip['heading'] or '')}</b>",
+        f"⭐ Wanted Level: {'★' * (clip['spice'] or 0)}{'☆' * (6 - (clip['spice'] or 0))}",
+        "",
+        f"{'✅' if checks.get('content', {}).get('ok', True) else '⚠️'} Content: {e(checks.get('content', {}).get('note', 'not checked yet (Phase 5)'))}",
+        f"{'✅' if checks.get('quality', {}).get('ok', True) else '⚠️'} Quality: {e(checks.get('quality', {}).get('note', 'not checked yet (Phase 5)'))}",
+        f"{risk_icon} Risk: {e(clip['risk_level'].upper())} {e(checks.get('risk', {}).get('note', ''))}".rstrip(),
+    ]
+    if bleeps:
+        lines.append(f"🔇 Bleeps: {', '.join(fmt_time(b[0]) for b in bleeps)}")
+    if clip["source_url"]:
+        lines.append(f"🔗 {e(clip['source_url'])}")
+    lines += ["", f"<i>{e(clip['caption'] or '(no caption)')}</i>"]
+    text = "\n".join(lines)
+    return text[:1020]
+
+
+# ---------- command dispatcher (used by the bot and tests) --------------
+
+def handle_command(db: DB, cmd: str, args: list[str], now: datetime | None = None) -> str:
+    cmd = cmd.lower().lstrip("/").split("@")[0]
+    need_id = {"approve", "reject", "title", "caption", "schedule", "bleep", "unbleep"}
+    if cmd in need_id and not args:
+        raise ReviewError(f"Which clip? Example: /{cmd} 142")
+    if cmd == "approve":
+        rest = args[1:]
+        when = None
+        if any(a.lower() == "now" for a in rest):
+            rest = [a for a in rest if a.lower() != "now"]
+            when = (now or datetime.now(tz()))
+        return approve(db, parse_id(args[0]), parse_platforms(rest), when=when, now=now)
+    if cmd == "reject":
+        return reject(db, parse_id(args[0]), " ".join(args[1:]))
+    if cmd == "title":
+        return set_title(db, parse_id(args[0]), " ".join(args[1:]))
+    if cmd == "caption":
+        return set_caption(db, parse_id(args[0]), " ".join(args[1:]))
+    if cmd == "schedule":
+        if len(args) < 2:
+            raise ReviewError("Example: /schedule 142 19:30")
+        return schedule(db, parse_id(args[0]), args[1], now=now)
+    if cmd == "bleep":
+        if len(args) < 2:
+            raise ReviewError("Example: /bleep 142 0:31")
+        return add_bleep(db, parse_id(args[0]), args[1])
+    if cmd == "unbleep":
+        if len(args) < 2:
+            raise ReviewError("Example: /unbleep 142 0:05")
+        return remove_bleep(db, parse_id(args[0]), args[1])
+    if cmd == "addword":
+        return add_word(db, " ".join(args))
+    if cmd == "bleepstyle":
+        return set_bleep_style(db, args[0] if args else "")
+    if cmd in ("spicy", "safe"):
+        return set_mode(db, cmd)
+    if cmd == "pause":
+        return pause(db)
+    if cmd == "resume":
+        return resume(db)
+    if cmd == "queue":
+        return queue_text(db)
+    if cmd == "stats":
+        return stats_text(db)
+    if cmd == "sources":
+        from . import sources as src
+        rows = src.pending(db, 12)
+        last = db.get("last_scan")
+        head = f"🔎 Waiting to be clipped (last scan {last[11:16] + ' UTC' if last else 'never'}):"
+        return "\n".join([head] + [src.describe(r) for r in rows]) if rows else head + "\n(nothing yet — /scan)"
+    if cmd in ("allow", "campaign", "block", "unknown"):
+        from . import sources as src
+        if not args:
+            raise ReviewError(f"Example: /{cmd} IShowSpeed")
+        perm = {"allow": "allowed", "block": "blocked"}.get(cmd, cmd)
+        try:
+            name = src.set_permission(db, " ".join(args), perm)
+        except ValueError as e:
+            raise ReviewError(str(e))
+        icon = {"campaign": "💰", "allowed": "✅", "blocked": "⛔", "unknown": "❔"}[perm]
+        return f"{icon} {name} → {perm}"
+    if cmd == "watchlist":
+        from . import sources as src
+        lines = ["👀 Watchlist:"]
+        for s in src.watchlist():
+            plats = " ".join(p for p in ("youtube", "twitch") if s.get(p))
+            lines.append(f"  • {s['name']} [{s.get('lang')}] {plats} — {src.permission(db, s)}")
+        return "\n".join(lines)
+    if cmd in ("help", "start"):
+        return HELP
+    raise ReviewError(f"Unknown command /{cmd}. Send /help for the list.")

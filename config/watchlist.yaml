@@ -1,0 +1,89 @@
+# Streamers the source finder watches.
+#
+# permission:
+#   campaign — they pay clippers (Content Rewards / Clipster…). Highest priority.
+#   allowed  — they publicly allow clipping, or gave you permission.
+#   unknown  — not confirmed yet. Clipped, but lower priority + higher risk score.
+#   blocked  — never clip (e.g. after a copyright claim).
+# You can change permission from Telegram: /allow name · /campaign name · /block name
+#
+# lang: main stream language (en, es, pt, id, de, hi …). Non-English streamers
+# feed the 🌍 World Heist format (translated captions).
+
+streamers:
+  - name: IShowSpeed
+    lang: en
+    permission: unknown
+    youtube: "@IShowSpeed"
+    twitch: ishowspeed
+
+  - name: Kai Cenat
+    lang: en
+    permission: unknown
+    twitch: kaicenat
+
+  - name: xQc
+    lang: en
+    permission: unknown
+    twitch: xqc
+
+  - name: CaseOh
+    lang: en
+    permission: unknown
+    twitch: caseoh_
+
+  - name: TheBurntPeanut
+    lang: en
+    permission: unknown
+    twitch: theburntpeanut
+
+  - name: alanzoka
+    lang: pt
+    permission: unknown
+    twitch: alanzoka
+
+  - name: Paulinho o Loko
+    lang: pt
+    permission: unknown
+    youtube: "channel/UCdlJx-w37viXFNq__qZ7ARQ"
+
+  - name: Rubius
+    lang: es
+    permission: unknown
+    twitch: rubius
+
+  - name: IlloJuan
+    lang: es
+    permission: unknown
+    twitch: illojuan
+
+  - name: DjMaRiiO
+    lang: es
+    permission: unknown
+    twitch: djmariio
+
+  - name: Windah Basudara
+    lang: id
+    permission: unknown
+    youtube: "@windahbasudara"
+
+  - name: MontanaBlack
+    lang: de
+    permission: unknown
+    twitch: montanablack88
+
+  - name: Trymacs
+    lang: de
+    permission: unknown
+    twitch: trymacs
+
+  - name: CarryMinati
+    lang: hi
+    permission: unknown
+    youtube: "@CarryisLive"
+
+  # Add more like this (youtube: "@handle" or "channel/UC…", twitch: login):
+  # - name: Techno Gamerz
+  #   lang: hi
+  #   permission: unknown
+  #   youtube: "@handle"

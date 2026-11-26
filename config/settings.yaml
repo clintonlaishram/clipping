@@ -1,0 +1,51 @@
+# GrandTheftClipper settings — safe to edit by hand.
+
+brand:
+  handle: "@grandtheftclipper"
+  name: "GRAND THEFT CLIPPER"
+  colors:
+    pink: "#FF2E88"
+    cyan: "#00E5FF"
+    orange: "#FF8A00"
+    dark: "#0B0B14"
+    white: "#FFFFFF"
+  # System fonts for now; swap for Montserrat Black etc. later.
+  fonts:
+    heading: "/System/Library/Fonts/Supplemental/Impact.ttf"
+    body: "/System/Library/Fonts/Supplemental/Arial Black.ttf"
+  end_card_seconds: 1.5
+  end_card_text: "FOLLOW FOR MORE HEISTS"
+
+video:
+  width: 1080
+  height: 1920
+  fps: 30
+  max_seconds: 60
+  encoder: "h264_videotoolbox"   # Apple hardware encoder; fallback: libx264
+  bitrate: "8M"
+
+schedule:
+  timezone: "Asia/Kolkata"
+  # Default posting slots (local time). Approved clips go to the next free slot.
+  slots: ["09:00", "13:00", "18:30", "21:00", "23:30"]
+
+bleep:
+  style: "beep"     # beep | mute
+  level: "medium"   # light | medium | strict
+  padding_ms: 80
+
+review:
+  # How often (seconds) the bot looks for new clips to send for review.
+  poll_seconds: 20
+
+platforms: ["yt", "ig", "fb"]
+
+sources:
+  scan_minutes: 20          # how often to look for new streams/clips
+  clips_range: "24hr"       # Twitch clips window: 24hr | 7d
+  max_clips_per_streamer: 15
+  max_vods_per_streamer: 3
+  min_clip_views: 500       # ignore tiny Twitch clips
+  notify_new: true          # Telegram summary when new GTA VI sources appear
+  keywords: ["gta", "grand theft auto", "vice city", "leonida", "gtavi", "gta6", "gta 6", "gta vi"]
+  youtube_format: "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b"

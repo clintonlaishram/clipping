@@ -1,0 +1,221 @@
+"""Telegram review bot.
+
+- Every few seconds: re-renders clips marked 'rerender' and sends clips marked
+  'ready' to the review group with Approve / Reject / Edit buttons.
+- Only users in TELEGRAM_ALLOWED_USER_IDS, inside TELEGRAM_REVIEW_CHAT_ID,
+  can control it. Everyone else is ignored (except /whoami, which only
+  echoes ids so you can fill in .env).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from pathlib import Path
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application, CallbackQueryHandler, CommandHandler, ContextTypes,
+)
+
+from . import DATA
+from . import review as rv
+from .config import secrets, settings
+from .db import DB
+from .render import RenderError, render_branded
+
+log = logging.getLogger("gtc.bot")
+
+COMMANDS = ["approve", "reject", "title", "caption", "schedule", "bleep", "unbleep",
+            "addword", "bleepstyle", "spicy", "safe", "pause", "resume", "queue",
+            "stats", "help", "start", "sources", "allow", "campaign", "block",
+            "unknown", "watchlist"]
+
+
+def keyboard(clip_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Approve all", callback_data=f"ap:{clip_id}:all"),
+         InlineKeyboardButton("❌ Reject", callback_data=f"rj:{clip_id}")],
+        [InlineKeyboardButton("▶️ YT only", callback_data=f"ap:{clip_id}:yt"),
+         InlineKeyboardButton("📸 IG + FB", callback_data=f"ap:{clip_id}:ig,fb"),
+         InlineKeyboardButton("✏️ Edit", callback_data=f"ed:{clip_id}")],
+    ])
+
+
+def authorized(update: Update) -> bool:
+    sec = secrets()
+    user = update.effective_user
+    chat = update.effective_chat
+    return bool(
+        user and chat
+        and user.id in sec.allowed_user_ids
+        and (sec.review_chat_id is None or chat.id == sec.review_chat_id)
+    )
+
+
+# ---------- handlers -----------------------------------------------------
+
+async def on_command(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not authorized(update):
+        return
+    db: DB = ctx.bot_data["db"]
+    text = update.effective_message.text or ""
+    cmd, *args = text.split()
+    try:
+        reply = rv.handle_command(db, cmd, args)
+    except rv.ReviewError as e:
+        reply = f"⚠️ {e}"
+    await update.effective_message.reply_text(reply)
+
+
+async def on_whoami(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    u, c = update.effective_user, update.effective_chat
+    log.info("WHOAMI user_id=%s chat_id=%s chat_type=%s", u.id if u else None,
+             c.id if c else None, c.type if c else None)
+    await update.effective_message.reply_text(
+        f"Your user id: {u.id if u else '?'}\nThis chat id: {c.id if c else '?'}\n"
+        "Put them in .env as TELEGRAM_ALLOWED_USER_IDS and TELEGRAM_REVIEW_CHAT_ID."
+    )
+
+
+async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    q = update.callback_query
+    if not authorized(update):
+        await q.answer("Not allowed", show_alert=False)
+        return
+    db: DB = ctx.bot_data["db"]
+    kind, clip_id, *rest = q.data.split(":")
+    clip_id = int(clip_id)
+    try:
+        if kind == "ap":
+            plats = rv.parse_platforms(rest[0].split(",") if rest and rest[0] != "all" else [])
+            result = rv.approve(db, clip_id, plats)
+        elif kind == "rj":
+            result = rv.reject(db, clip_id, "rejected with button")
+        else:
+            await q.answer()
+            await q.message.reply_text(
+                f"Edit Case #{clip_id}:\n/title {clip_id} New heading\n/caption {clip_id} New caption\n"
+                f"/bleep {clip_id} 0:12 · /unbleep {clip_id} 0:12\n/schedule {clip_id} 19:30"
+            )
+            return
+    except rv.ReviewError as e:
+        await q.answer(str(e)[:190], show_alert=True)
+        return
+    await q.answer("Done")
+    clip = db.get_clip(clip_id)
+    await q.edit_message_caption(
+        caption=rv.review_caption(clip) + f"\n\n<b>{result}</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=None if kind == "rj" else keyboard(clip_id),
+    )
+
+
+# ---------- background job: render + send for review --------------------
+
+def _rerender(db: DB, clip) -> None:
+    src = clip["raw_path"]
+    if not src or not Path(src).exists():
+        db.update_clip(clip["id"], status="failed")
+        db.log(clip["id"], "render_failed", "raw source missing")
+        return
+    out = DATA / "renders" / f"case_{clip['id']}" / "final.mp4"
+    render_branded(
+        src, out, heading=clip["heading"] or "", case_no=clip["id"],
+        spice=clip["spice"] or 3, bleeps=json.loads(clip["bleeps_json"] or "[]"),
+        bleep_style=db.get("bleep_style"),
+    )
+    db.update_clip(clip["id"], video_path=str(out), status="ready")
+    db.log(clip["id"], "rendered")
+
+
+async def tick(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    db: DB = ctx.bot_data["db"]
+    chat_id = secrets().review_chat_id
+    for clip in db.clips_with_status("rerender"):
+        try:
+            await asyncio.to_thread(_rerender, db, clip)
+        except RenderError as e:
+            db.update_clip(clip["id"], status="failed")
+            db.log(clip["id"], "render_failed", str(e)[:500])
+            if chat_id:
+                await ctx.bot.send_message(chat_id, f"⚠️ Case #{clip['id']} render failed: {str(e)[:300]}")
+    if chat_id is None or rv.is_paused(db):
+        return
+    for clip in db.clips_with_status("ready"):
+        path = Path(clip["video_path"] or "")
+        if not path.exists():
+            db.update_clip(clip["id"], status="rerender")
+            continue
+        if path.stat().st_size > 49 * 1024 * 1024:
+            db.update_clip(clip["id"], status="failed")
+            db.log(clip["id"], "too_big_for_telegram")
+            continue
+        with open(path, "rb") as f:
+            msg = await ctx.bot.send_video(
+                chat_id, video=f, caption=rv.review_caption(clip),
+                parse_mode=ParseMode.HTML, reply_markup=keyboard(clip["id"]),
+                supports_streaming=True, width=1080, height=1920,
+            )
+        db.update_clip(clip["id"], status="in_review", tg_message_id=msg.message_id)
+        db.log(clip["id"], "sent_for_review")
+
+
+# ---------- background job: source finder (Phase 2) ---------------------
+
+def _scan_blocking():
+    from .sources import scan, summary_text
+    db = DB()  # own connection: runs in a worker thread
+    res = scan(db)
+    return res, summary_text(res, db)
+
+
+async def scan_job(ctx: ContextTypes.DEFAULT_TYPE, force: bool = False) -> str | None:
+    db: DB = ctx.bot_data["db"]
+    if (rv.is_paused(db) and not force) or ctx.bot_data.get("scanning"):
+        return None
+    ctx.bot_data["scanning"] = True
+    try:
+        res, text = await asyncio.to_thread(_scan_blocking)
+    finally:
+        ctx.bot_data["scanning"] = False
+    log.info("scan: %d new, %d ended, %d errors", len(res.new), len(res.ended), len(res.errors))
+    chat_id = secrets().review_chat_id
+    if chat_id and not force and settings()["sources"]["notify_new"] and (res.new or res.ended):
+        await ctx.bot.send_message(chat_id, text)
+    return text or "🔎 Nothing new."
+
+
+async def on_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not authorized(update):
+        return
+    if ctx.bot_data.get("scanning"):
+        await update.effective_message.reply_text("🔎 A scan is already running…")
+        return
+    await update.effective_message.reply_text("🔎 Scanning the watchlist (takes 1–3 min)…")
+    text = await scan_job(ctx, force=True)
+    await update.effective_message.reply_text(text or "🔎 Nothing new.")
+
+
+def run() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    sec = secrets()
+    if not sec.telegram_token:
+        raise SystemExit("TELEGRAM_BOT_TOKEN is missing in .env — see SETUP.md step 2.")
+    if not sec.allowed_user_ids or sec.review_chat_id is None:
+        log.warning("Allowed user ids / review chat id not set yet. Send /whoami in your group, "
+                    "then fill in .env and restart. Commands are ignored until then.")
+    app = Application.builder().token(sec.telegram_token).build()
+    app.bot_data["db"] = DB()
+    app.add_handler(CommandHandler("whoami", on_whoami))
+    app.add_handler(CommandHandler("scan", on_scan))
+    app.add_handler(CommandHandler(COMMANDS, on_command))
+    app.add_handler(CallbackQueryHandler(on_button))
+    app.job_queue.run_repeating(tick, interval=settings()["review"]["poll_seconds"], first=3)
+    app.job_queue.run_repeating(scan_job, interval=settings()["sources"]["scan_minutes"] * 60,
+                                first=90, job_kwargs={"max_instances": 1, "coalesce": True})
+    log.info("GrandTheftClipper bot running. Ctrl+C to stop.")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
