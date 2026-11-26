@@ -27,7 +27,7 @@ def test_approve_all_goes_to_next_slot(db):
     clip = db.get_clip(1)
     assert clip["status"] == "scheduled"
     assert clip["platforms"] == ",".join(rv.settings()["platforms"])
-    assert datetime.fromisoformat(clip["scheduled_at"]).strftime("%H:%M") == "18:30"
+    assert datetime.fromisoformat(clip["scheduled_at"]).strftime("%H:%M") == [t for t in rv.settings()["schedule"]["slots"] if t > "14:00"][0]
     assert {p["platform"] for p in db.posts_for(1)} == set(rv.settings()["platforms"])
     assert "approved" in out
 
@@ -37,7 +37,7 @@ def test_slots_do_not_collide(db):
     run(db, "/approve 1")
     run(db, "/approve 2")
     times = {db.get_clip(i)["scheduled_at"][11:16] for i in (1, 2)}
-    assert times == {"18:30", "21:00"}
+    assert times == set([t for t in rv.settings()["schedule"]["slots"] if t > "14:00"][:2])
 
 
 def test_approve_selected_platforms_and_now(db):
@@ -121,3 +121,14 @@ def test_gate_flagged_clip_needs_confirm(db):
         rv.handle_command(db, "approve", [str(cid)], now=NOW)
     assert "approved" in rv.handle_command(db, "approve", [str(cid), "confirm"], now=NOW)
     assert "SAFETY GATE" in rv.review_caption(db.get_clip(cid))
+
+
+def test_review_caption_stays_valid_html_when_long(db):
+    import re
+    cid = db.add_clip(status="ready", streamer="A vs B vs C", heading="H" * 80, caption="cap & more " * 120,
+                      checks_json={"gate_drop": ["risk HIGH (3 pts): " + "x" * 200],
+                                   "content": {"ok": True, "note": "n" * 150}})
+    text = rv.review_caption(db.get_clip(cid))
+    assert len(text) <= 1024
+    for tag in ("b", "i"):
+        assert len(re.findall(f"<{tag}>", text)) == len(re.findall(f"</{tag}>", text))

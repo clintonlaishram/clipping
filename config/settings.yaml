@@ -27,7 +27,7 @@ video:
 schedule:
   timezone: "Asia/Kolkata"
   # Default posting slots (local time). Approved clips go to the next free slot.
-  slots: ["09:00", "13:00", "18:30", "21:00", "23:30"]
+  slots: ["09:00", "10:00", "11:30", "13:00", "14:30", "16:00", "17:30", "18:30", "19:30", "21:00", "22:00", "23:30"]   # 12 a day
 
 bleep:
   style: "beep"     # beep | mute

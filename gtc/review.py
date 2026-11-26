@@ -330,9 +330,13 @@ def review_caption(clip) -> str:
         lines.append(f"🔇 Bleeps: {', '.join(fmt_time(b[0]) for b in bleeps)}")
     if clip["source_url"]:
         lines.append(f"🔗 {e(clip['source_url'])}")
-    lines += ["", f"<i>{e(clip['caption'] or '(no caption)')}</i>"]
-    text = "\n".join(lines)
-    return text[:1020]
+    head = "\n".join(lines)[:900]
+    if head.count("<b>") > head.count("</b>"):            # never cut through a tag
+        head = head[:head.rfind("<b>")]
+    caption = clip["caption"] or "(no caption)"
+    while caption and len(head) + len(e(caption)) + 12 > 1020:   # Telegram caption limit: 1024
+        caption = caption[:-20] + "…" if len(caption) > 21 else ""
+    return f"{head}\n\n<i>{e(caption)}</i>" if caption else head
 
 
 # ---------- command dispatcher (used by the bot and tests) --------------
