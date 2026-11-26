@@ -99,6 +99,22 @@ class DB:
         if str(path) != ":memory:":
             self.conn.execute("PRAGMA journal_mode = WAL")  # bot + scanner write at once
         self.conn.executescript(SCHEMA)
+        self._migrate()
+
+    # Columns added after the first release — added in place on old databases.
+    MIGRATIONS = {
+        "clips": {"raw_start": "REAL", "raw_end": "REAL", "transcript_json": "TEXT",
+                  "moment_json": "TEXT", "source_id": "INTEGER", "lang": "TEXT"},
+        "sources": {"error": "TEXT", "attempts": "INTEGER DEFAULT 0"},
+    }
+
+    def _migrate(self) -> None:
+        for table, cols in self.MIGRATIONS.items():
+            have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for col, typ in cols.items():
+                if col not in have:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        self.conn.commit()
 
     # ---- clips -------------------------------------------------------
     def add_clip(self, **fields) -> int:

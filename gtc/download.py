@@ -31,7 +31,7 @@ def download_section(url: str, start: float, end: float, name: str,
     tpl = str(out_dir / f"{name}.%(ext)s")
     ytdlp.run(url, "-f", settings()["sources"]["youtube_format"], *sec,
               "--merge-output-format", "mp4", "-o", tpl, "--no-playlist",
-              "--no-part", "-q", timeout=900)
+              "--no-part", "--force-overwrites", "-q", timeout=900)
     return Segment(_found(out_dir, name), offset)
 
 
@@ -40,7 +40,7 @@ def download_clip(url: str, name: str, out_dir: Path | None = None) -> Segment:
     out_dir = out_dir or DATA / "clips"
     out_dir.mkdir(parents=True, exist_ok=True)
     ytdlp.run(url, "-f", "best[height<=1080]/best", "-o", str(out_dir / f"{name}.%(ext)s"),
-              "--no-part", "-q", timeout=300)
+              "--no-part", "--force-overwrites", "-q", timeout=300)
     return Segment(_found(out_dir, name), 0.0)
 
 
@@ -64,3 +64,19 @@ def _found(out_dir: Path, name: str) -> Path:
     if not hits:
         raise ytdlp.YtdlpError(f"download produced no file for {name}")
     return hits[0]
+
+
+def download_audio(url: str, start: float, end: float, name: str,
+                   out_dir: Path | None = None) -> Segment:
+    """Audio only for a (possibly hours-long) stretch — for the hype scan."""
+    out_dir = out_dir or DATA / "audio"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob(f"{glob.escape(name)}.*"):
+        old.unlink()
+    ytdlp.run(url, "-f", "bestaudio[abr<=160]/bestaudio/worst", "--download-sections",
+              f"*{start:.2f}-{end:.2f}", "-o", str(out_dir / f"{name}.%(ext)s"),
+              "--no-playlist", "--no-part", "--force-overwrites", "-q", timeout=3600)
+    hits = sorted(out_dir.glob(f"{glob.escape(name)}.*"))
+    if not hits:
+        raise ytdlp.YtdlpError(f"audio download produced no file for {name}")
+    return Segment(hits[0], start)

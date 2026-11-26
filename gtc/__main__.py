@@ -8,6 +8,8 @@
   queue | stats           print queue / stats in the terminal
   scan [--only NAME]      look for new GTA VI streams/clips now
   sources                 list sources waiting to be clipped
+  process [--source ID] [--candidates-only]
+                          find moments in the next (or given) source → clips for review
 """
 
 from __future__ import annotations
@@ -28,6 +30,10 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("queue")
     sub.add_parser("stats")
     sub.add_parser("sources")
+    pr = sub.add_parser("process")
+    pr.add_argument("--source", type=int, default=None)
+    pr.add_argument("--candidates-only", action="store_true",
+                    help="show hype windows + transcripts, don't call Claude or make clips")
     sc = sub.add_parser("scan")
     sc.add_argument("--only", default=None)
     a = sub.add_parser("add")
@@ -87,6 +93,27 @@ def main(argv: list[str] | None = None) -> None:
         print(summary_text(res, db) or "Nothing new.")
         for e in res.errors:
             print("  !", e)
+        return
+    if args.cmd == "process":
+        import logging
+        from . import moments
+        logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+        row = (db.conn.execute("SELECT * FROM sources WHERE id = ?", (args.source,)).fetchone()
+               if args.source else moments.next_source(db))
+        if not row:
+            sys.exit("No source to process (run: python -m gtc scan)")
+        print(f"Source #{row['id']}: {row['streamer']} — {row['title']} ({row['kind']})")
+        if args.candidates_only:
+            from .config import settings
+            cands = (moments.clip_candidates(row)[0] if row["kind"] == "clip"
+                     else moments.vod_candidates(row, settings()["moments"]))
+            for c in cands:
+                print(f"\n--- candidate {c['id']} @ {c['abs_start']:.0f}s · hype {c['hype']} · {c['language']}")
+                print("\n".join(c["lines"][:12]) or "(no speech)")
+            return
+        ids = moments.process_source(db, row)
+        print(f"→ {len(ids)} clips queued for review: " + ", ".join(f"Case #{i}" for i in ids))
         return
     if args.cmd == "sources":
         from .sources import describe, pending

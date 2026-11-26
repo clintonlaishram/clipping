@@ -285,6 +285,15 @@ def review_caption(clip) -> str:
         f"{'✅' if checks.get('quality', {}).get('ok', True) else '⚠️'} Quality: {e(checks.get('quality', {}).get('note', 'not checked yet (Phase 5)'))}",
         f"{risk_icon} Risk: {e(clip['risk_level'].upper())} {e(checks.get('risk', {}).get('note', ''))}".rstrip(),
     ]
+    keys = clip.keys()
+    moment = json.loads(clip["moment_json"]) if "moment_json" in keys and clip["moment_json"] else {}
+    if moment.get("quote_en"):
+        q = moment["quote_en"]
+        if moment.get("quote") and moment["quote"].strip().lower() != q.strip().lower():
+            q = f"{moment['quote']} → {q}"
+        lines.append(f"🗣️ “{e(q[:160])}”")
+    if "format" in keys and clip["format"] == "world_heist":
+        lines.append(f"🌍 World Heist ({e(clip['lang'] or '?')}) — translated captions in Phase 4")
     if bleeps:
         lines.append(f"🔇 Bleeps: {', '.join(fmt_time(b[0]) for b in bleeps)}")
     if clip["source_url"]:

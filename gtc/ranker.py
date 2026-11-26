@@ -1,0 +1,204 @@
+"""Claude picks the best moments from transcribed candidate windows and writes
+the heading, caption, spice (Wanted Level) and hook score for each."""
+
+from __future__ import annotations
+
+import json
+import logging
+
+import anthropic
+
+from .config import secrets, settings
+
+log = logging.getLogger("gtc.ranker")
+
+SYSTEM = """You are the head editor of GrandTheftClipper (@grandtheftclipper), a short-form channel \
+(YouTube Shorts, Instagram Reels, Facebook Reels) that posts the best GTA VI moments from big \
+streamers worldwide. The brand voice: a heist crew "stealing" the best moments — punchy, funny, \
+high-energy, never mean-spirited.
+
+You receive candidate windows from one stream (or one viewer-made clip). Each candidate has a \
+transcript with timestamps in seconds relative to the window start, plus how loud/hyped the moment \
+was (hype score) compared with the rest of the stream. Non-English streams are welcome: they feed \
+the "World Heist" format, where we add translated captions.
+
+Pick the moments that would stop a scroller in the first 2 seconds and pay off before 60 seconds:
+- rage, panic, shock, big wins, fails, chaos, roasts, banter, genuine reactions to GTA VI
+- a clear setup → payoff; the clip must make sense without context
+- start 1–3 s before the action/line that hooks, end right after the payoff or reaction
+  (no long tails). Cut at the transcript timestamps so no sentence is cut mid-word.
+- duration between {min_s} and {max_s} seconds
+
+Reject: dead air, menu/loading talk, sponsor reads, quiet story cutscenes, inside jokes that need \
+context, and anything with nudity or sexual content, real-world violence, slurs or hate, \
+harassment or mocking of bystanders/strangers, minors, or personal info (addresses, phone numbers).
+
+For each moment you keep, write:
+- heading: on-screen hook text, max 7 words, English, punchy, ALL-CAPS-friendly, may end with one \
+emoji (💀 😭 🔥 😂). It must be TRUE to the clip — never invent events (no fake "BANNED", "ARRESTED").
+- caption: the post caption, 1 short line + streamer credit ("🎥 @<streamer>"), English. For Hindi \
+streamers you may write Hinglish.
+- hashtags: 3–5, always including #GTA6 and the streamer's name tag.
+- spice: Wanted Level 1–6 (6 = extreme rage/chaos, 1 = wholesome/chill).
+- hook_score: 1–10 honest score of how likely it goes viral (most moments are 4–6; reserve 8+ \
+for genuinely great ones).
+- quote: the key line in the original language; quote_en: its English translation.
+- why: one sentence on why it works.
+- risk_flags: any of ["swearing", "music", "sensitive", "bystander", "misleading_risk"] that apply, \
+else [].
+
+Return at most {max_keep} moments, best first. Return an empty list if nothing is good — \
+quality beats quantity."""
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "moments": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "candidate": {"type": "integer"},
+                    "start": {"type": "number"},
+                    "end": {"type": "number"},
+                    "heading": {"type": "string"},
+                    "caption": {"type": "string"},
+                    "hashtags": {"type": "array", "items": {"type": "string"}},
+                    "spice": {"type": "integer"},
+                    "hook_score": {"type": "integer"},
+                    "quote": {"type": "string"},
+                    "quote_en": {"type": "string"},
+                    "why": {"type": "string"},
+                    "risk_flags": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["candidate", "start", "end", "heading", "caption", "hashtags",
+                             "spice", "hook_score", "quote", "quote_en", "why", "risk_flags"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["moments"],
+    "additionalProperties": False,
+}
+
+MODE_NOTE = {
+    "spicy": "MODE: SPICY — favour the highest-energy rage/chaos moments; spice 4+ preferred.",
+    "safe": "MODE: SAFE — favour wholesome, funny, low-risk moments; skip anything with heavy swearing.",
+    "normal": "MODE: NORMAL — best overall moments.",
+}
+
+
+class RankerError(RuntimeError):
+    pass
+
+
+def build_user_message(source: dict, candidates: list[dict], mode: str) -> str:
+    head = (f"Streamer: {source['streamer']} (stream language: {source.get('lang') or 'unknown'})\n"
+            f"Source: {source['kind']} — {source.get('title') or ''}\n{MODE_NOTE.get(mode, MODE_NOTE['normal'])}\n")
+    parts = [head]
+    for c in candidates:
+        lines = "\n".join(c["lines"]) or "(no speech)"
+        parts.append(f"<candidate id=\"{c['id']}\" length=\"{c['length']:.0f}s\" hype=\"{c['hype']}\" "
+                     f"detected_language=\"{c.get('language')}\">\n{lines}\n</candidate>")
+    return "\n\n".join(parts)
+
+
+def rank(source: dict, candidates: list[dict], mode: str = "normal") -> list[dict]:
+    """Uses the backend set in settings.yaml: 'subscription' (Claude Code
+    logged in with your Claude account) or 'api' (ANTHROPIC_API_KEY)."""
+    if settings()["moments"].get("backend", "subscription") == "subscription":
+        return rank_subscription(source, candidates, mode)
+    return rank_api(source, candidates, mode)
+
+
+def claude_cli() -> str:
+    import shutil
+    from pathlib import Path
+    for p in (shutil.which("claude"), Path.home() / ".local/bin/claude"):
+        if p and Path(p).exists():
+            return str(p)
+    raise RankerError("Claude Code is not installed (see SETUP.md)")
+
+
+def rank_subscription(source: dict, candidates: list[dict], mode: str) -> list[dict]:
+    """Runs Claude Code headless (`claude -p`) on your Claude plan: no tools,
+    no project files, structured JSON output."""
+    import os
+    import subprocess
+    import tempfile
+
+    cfg = settings()["moments"]
+    system = SYSTEM.format(min_s=cfg["min_seconds"], max_s=cfg["max_seconds"],
+                           max_keep=cfg["clips_per_source"])
+    # Clean environment: never inherit another Claude app/session's settings or
+    # credentials — always use the login stored by `claude auth login` (~/.claude).
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("CLAUDE", "ANTHROPIC"))}
+    cmd = [claude_cli(), "-p", "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
+           "--system-prompt", system, "--tools", "", "--model", cfg.get("subscription_model", "opus"),
+           "--no-session-persistence", "--setting-sources", ""]
+    with tempfile.TemporaryDirectory() as tmp:   # empty dir: no CLAUDE.md / project context
+        try:
+            res = subprocess.run(cmd, input=build_user_message(source, candidates, mode),
+                                 capture_output=True, text=True, timeout=600, cwd=tmp, env=env)
+        except subprocess.TimeoutExpired:
+            raise RankerError("Claude Code timed out")
+    out = res.stdout.strip()
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        raise RankerError(f"Claude Code failed: {(res.stderr or out)[-300:]}")
+    if data.get("is_error"):
+        msg = str(data.get("result") or data.get("subtype") or "error")
+        if "login" in msg.lower() or "auth" in msg.lower():
+            raise RankerError("Claude Code is not logged in — run: ~/.local/bin/claude auth login")
+        if "limit" in msg.lower():
+            raise RankerError(f"Claude plan usage limit reached — clipping pauses until it resets ({msg[:120]})")
+        raise RankerError(f"Claude Code error: {msg[:300]}")
+    payload = data.get("structured_output")
+    if payload is None:
+        try:
+            payload = json.loads(data.get("result") or "")
+        except json.JSONDecodeError:
+            raise RankerError("Claude Code returned no structured output")
+    log.info("ranker (subscription): cost-equivalent $%s, %s ms",
+             data.get("total_cost_usd"), data.get("duration_ms"))
+    return payload["moments"]
+
+
+def rank_api(source: dict, candidates: list[dict], mode: str = "normal") -> list[dict]:
+    cfg = settings()["moments"]
+    key = secrets().anthropic_api_key
+    if not key:
+        raise RankerError("ANTHROPIC_API_KEY is missing in .env")
+    client = anthropic.Anthropic(api_key=key, max_retries=3)
+    system = SYSTEM.format(min_s=cfg["min_seconds"], max_s=cfg["max_seconds"],
+                           max_keep=cfg["clips_per_source"])
+    try:
+        resp = client.beta.messages.create(
+            model=cfg["claude_model"],
+            max_tokens=16000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            output_config={"effort": cfg["claude_effort"],
+                           "format": {"type": "json_schema", "schema": SCHEMA}},
+            messages=[{"role": "user", "content": build_user_message(source, candidates, mode)}],
+        )
+    except anthropic.AuthenticationError:
+        raise RankerError("Claude API key was rejected — check ANTHROPIC_API_KEY in .env")
+    except anthropic.RateLimitError:
+        raise RankerError("Claude API rate limit — will retry next round")
+    except anthropic.APIStatusError as e:
+        raise RankerError(f"Claude API error {e.status_code}: {e.message}"[:300])
+    except anthropic.APIConnectionError:
+        raise RankerError("Could not reach the Claude API (network)")
+    if resp.stop_reason == "refusal":
+        log.warning("ranker refused for %s", source.get("title"))
+        return []
+    if resp.stop_reason == "max_tokens":
+        raise RankerError("Claude response was cut off (max_tokens)")
+    text = next((b.text for b in resp.content if b.type == "text"), "")
+    u = resp.usage
+    log.info("ranker usage: in=%s cached=%s out=%s", u.input_tokens, u.cache_read_input_tokens, u.output_tokens)
+    return json.loads(text)["moments"]

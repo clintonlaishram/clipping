@@ -49,3 +49,18 @@ sources:
   notify_new: true          # Telegram summary when new GTA VI sources appear
   keywords: ["gta", "grand theft auto", "vice city", "leonida", "gtavi", "gta6", "gta 6", "gta vi"]
   youtube_format: "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b"
+
+moments:
+  whisper_model: "mlx-community/whisper-large-v3-turbo"
+  backend: "subscription"       # subscription (your Claude plan via Claude Code) | api (ANTHROPIC_API_KEY)
+  subscription_model: "opus"    # Claude Code model alias for the subscription backend
+  claude_model: "claude-opus-5-5"   # API backend model
+  claude_effort: "medium"      # low | medium | high
+  process_minutes: 10          # how often the bot processes the next source
+  max_vod_hours: 6             # hype-scan at most this much GTA VI time per stream
+  candidates_per_source: 10    # loudest/most-chatty windows sent to Whisper + Claude
+  clips_per_source: 3          # best moments turned into clips (max)
+  min_hook_score: 6            # Claude's 1–10 hook score needed (viewer-made clips: 1 lower)
+  max_clips_per_day: 20        # safety cap on review volume + API cost
+  min_seconds: 12
+  max_seconds: 58

@@ -69,8 +69,17 @@ cd ~/Documents/GrandTheftClipper && .venv/bin/python -m gtc bot
 3. We'll generate the long-lived Page token together in Phase 6 (you'll click
    Allow yourself; I won't handle your password).
 
-## 7. Other keys
-- **Claude API key** (Phase 3): console.anthropic.com → API keys → `ANTHROPIC_API_KEY=`.
+## 7. Claude (Phase 3 — moment finder)
+By default the moment finder uses **your Claude plan** through Claude Code (no API key):
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+env -i HOME=$HOME USER=$USER PATH=/usr/bin:/bin $HOME/.local/bin/claude auth login
+```
+(The `env -i` part makes sure the login is saved where the background bot looks,
+not inside another Claude app's settings.) To use an API key instead, set
+`backend: "api"` in `config/settings.yaml` and fill `ANTHROPIC_API_KEY` in `.env`.
+
+## 8. Other keys
 - **Twitch app** (Phase 2): dev.twitch.tv/console → Register app → client id + secret.
 - **Clipping campaigns:** sign up on Content Rewards / Clipster to get paid
   per view for approved streamers.

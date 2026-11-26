@@ -125,7 +125,7 @@ def _rerender(db: DB, clip) -> None:
     render_branded(
         src, out, heading=clip["heading"] or "", case_no=clip["id"],
         spice=clip["spice"] or 3, bleeps=json.loads(clip["bleeps_json"] or "[]"),
-        bleep_style=db.get("bleep_style"),
+        bleep_style=db.get("bleep_style"), start=clip["raw_start"], end=clip["raw_end"],
     )
     db.update_clip(clip["id"], video_path=str(out), status="ready")
     db.log(clip["id"], "rendered")
@@ -199,6 +199,33 @@ async def on_scan(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(text or "🔎 Nothing new.")
 
 
+# ---------- background job: moment finder (Phase 3) ---------------------
+
+def _process_blocking():
+    from .moments import process_next
+    return process_next(DB())  # own connection: runs in a worker thread
+
+
+async def process_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    db: DB = ctx.bot_data["db"]
+    if rv.is_paused(db) or ctx.bot_data.get("processing"):
+        return
+    ctx.bot_data["processing"] = True
+    try:
+        result = await asyncio.to_thread(_process_blocking)
+    except Exception as e:  # keep the bot alive; the source is retried later
+        log.exception("processing failed")
+        chat_id = secrets().review_chat_id
+        if chat_id and any(k in str(e) for k in ("API key", "logged in", "usage limit", "not installed")):
+            await ctx.bot.send_message(chat_id, f"⚠️ Moment finder: {e}")
+        return
+    finally:
+        ctx.bot_data["processing"] = False
+    if result:
+        row, ids = result
+        log.info("processed source %s (%s): %d clips", row["id"], row["streamer"], len(ids))
+
+
 def run() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -217,5 +244,10 @@ def run() -> None:
     app.job_queue.run_repeating(tick, interval=settings()["review"]["poll_seconds"], first=3)
     app.job_queue.run_repeating(scan_job, interval=settings()["sources"]["scan_minutes"] * 60,
                                 first=90, job_kwargs={"max_instances": 1, "coalesce": True})
+    if settings()["moments"].get("backend") == "subscription" or sec.anthropic_api_key:
+        app.job_queue.run_repeating(process_job, interval=settings()["moments"]["process_minutes"] * 60,
+                                    first=300, job_kwargs={"max_instances": 1, "coalesce": True})
+    else:
+        log.warning("API backend selected but ANTHROPIC_API_KEY not set — moment finder is off.")
     log.info("GrandTheftClipper bot running. Ctrl+C to stop.")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
