@@ -27,7 +27,11 @@ video:
 schedule:
   timezone: "Asia/Kolkata"
   # Default posting slots (local time). Approved clips go to the next free slot.
-  slots: ["09:00", "13:00", "16:00", "18:30", "21:00", "23:30"]   # 6 a day
+  slots: ["06:30", "08:30", "13:00", "19:30", "21:30", "23:30"]   # 6 a day (all audiences)
+  # Each clip goes to the next free slot of its audience:
+  audience_slots:
+    global: ["06:30", "08:30", "23:30"]   # US evening (8–10 pm ET) and UK evening / US lunch
+    india: ["13:00", "19:30", "21:30"]    # Indian lunch break and prime time
 
 bleep:
   style: "beep"     # beep | mute

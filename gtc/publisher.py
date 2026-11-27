@@ -30,6 +30,18 @@ def tags_of(caption: str) -> list[str]:
     return list(dict.fromkeys(re.findall(r"#\w+", caption or "")))
 
 
+def yt_title(heading: str, names: list[str]) -> str:
+    """'<hook> | <streamer(s)> GTA 6 #Shorts' — the hook grabs, the names and game are what
+    fans search for. Names already in the hook aren't repeated; trimmed to YouTube's 100."""
+    names = [n for n in names if n and n.lower() not in heading.lower()]
+    who = (", ".join(names[:-1]) + " & " + names[-1]) if len(names) > 1 else "".join(names)
+    for t in (f"{heading} | {who} GTA 6 #Shorts" if who else f"{heading} | GTA 6 #Shorts",
+              f"{heading} | GTA 6 #Shorts", f"{heading} #Shorts", heading):
+        if len(t) <= 100:
+            return t
+    return heading[:100]
+
+
 def texts(clip) -> dict[str, dict]:
     caption = (clip["caption"] or "").strip()
     streamer = clip["streamer"] or "the streamer"
@@ -42,8 +54,8 @@ def texts(clip) -> dict[str, dict]:
     tags = tags_of(caption) or ["#GTA6"]
     if "#GTA6" not in tags:
         tags.insert(0, "#GTA6")
-    heading = (clip["heading"] or "GTA VI moment").strip()
-    title = heading if len(heading) + 8 > 100 else f"{heading} #Shorts"
+    names = [x["streamer"] for x in moment["segments"]] if moment.get("type") == "compare" else [streamer]
+    title = yt_title((clip["heading"] or "GTA VI moment").strip(), names)
     yt_desc = f"{caption}\n\n{credit}" + (f" — original stream: {src}" if src else "") + "\n\n#GTA6 #Shorts"
     return {
         "yt": {"title": title, "description": yt_desc, "tags": tags + ["Shorts", "GTA 6", streamer]},

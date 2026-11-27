@@ -82,14 +82,31 @@ def _editable(db: DB, clip_id: int):
 
 # ---------- scheduling --------------------------------------------------
 
-def next_free_slot(db: DB, now: datetime | None = None) -> datetime:
+def audience_of(clip) -> str:
+    """'india' for Indian creators (their fans watch in IST evenings), else 'global'
+    (mostly US — IST early morning is US evening). Comparisons count as global unless
+    every creator in them is Indian."""
+    from .sources import find_streamer
+    m = json.loads(clip["moment_json"] or "{}") if clip["moment_json"] else {}
+    names = [x["streamer"] for x in m["segments"]] if m.get("type") == "compare" else [clip["streamer"] or ""]
+    langs = [(find_streamer(n) or {}).get("lang") or ("hi" if clip["lang"] == "hi" else "en") for n in names]
+    return "india" if langs and all(l == "hi" for l in langs) else "global"
+
+
+def slots_for(audience: str | None) -> list[str]:
+    sched = settings()["schedule"]
+    by = sched.get("audience_slots") or {}
+    return by.get(audience) or sched["slots"]
+
+
+def next_free_slot(db: DB, now: datetime | None = None, audience: str | None = None) -> datetime:
     now = (now or datetime.now(tz())).astimezone(tz())
     taken = {
         r["scheduled_at"] for r in db.clips_with_status("scheduled") if r["scheduled_at"]
     }
     for day in range(0, 14):
         date = (now + timedelta(days=day)).date()
-        for slot in settings()["schedule"]["slots"]:
+        for slot in slots_for(audience):
             h, m = map(int, slot.split(":"))
             t = datetime(date.year, date.month, date.day, h, m, tzinfo=tz())
             if t > now and t.isoformat() not in taken:
@@ -132,7 +149,7 @@ def approve(db: DB, clip_id: int, platforms: list[str], when: datetime | None = 
         raise ReviewError(f"🛑 Case #{clip_id} was flagged by the safety gate: {'; '.join(flags)[:200]}.\n"
                           f"Posting it can get a strike. If you've watched it and still want it: "
                           f"/approve {clip_id} confirm")
-    when = when or next_free_slot(db, now)
+    when = when or next_free_slot(db, now, audience_of(clip))
     db.update_clip(clip_id, status="scheduled", platforms=",".join(platforms),
                    scheduled_at=when.isoformat(), reject_reason=None)
     db.queue_posts(clip_id, platforms)

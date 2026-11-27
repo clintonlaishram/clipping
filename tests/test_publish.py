@@ -44,7 +44,7 @@ def ok_uploaders(calls):
 
 def test_texts_per_platform(db):
     t = publisher.texts(db.get_clip(1))
-    assert t["yt"]["title"] == "KAI LOST IT 💀 #Shorts"
+    assert t["yt"]["title"] == "KAI LOST IT 💀 | Kai Cenat GTA 6 #Shorts"
     assert "Credit: Kai Cenat" in t["yt"]["description"] and "twitch.tv" in t["yt"]["description"]
     assert t["yt"]["tags"][:2] == ["#GTA6", "#KaiCenat"]
     assert "Credit: Kai Cenat" in t["ig"]["caption"] and "twitch.tv" not in t["ig"]["caption"]

@@ -27,7 +27,7 @@ def test_approve_all_goes_to_next_slot(db):
     clip = db.get_clip(1)
     assert clip["status"] == "scheduled"
     assert clip["platforms"] == ",".join(rv.settings()["platforms"])
-    assert datetime.fromisoformat(clip["scheduled_at"]).strftime("%H:%M") == [t for t in rv.settings()["schedule"]["slots"] if t > "14:00"][0]
+    assert datetime.fromisoformat(clip["scheduled_at"]).strftime("%H:%M") == [t for t in rv.slots_for("global") if t > "14:00"][0]
     assert {p["platform"] for p in db.posts_for(1)} == set(rv.settings()["platforms"])
     assert "approved" in out
 
@@ -36,8 +36,17 @@ def test_slots_do_not_collide(db):
     db.add_clip(status="in_review", heading="second")
     run(db, "/approve 1")
     run(db, "/approve 2")
-    times = {db.get_clip(i)["scheduled_at"][11:16] for i in (1, 2)}
-    assert times == set([t for t in rv.settings()["schedule"]["slots"] if t > "14:00"][:2])
+    times = [db.get_clip(i)["scheduled_at"] for i in (1, 2)]
+    assert len(set(times)) == 2
+    g = rv.slots_for("global")
+    assert {t[11:16] for t in times} == set(([t for t in g if t > "14:00"] + g)[:2])
+
+
+def test_indian_creators_post_in_indian_prime_time(db):
+    db.add_clip(status="in_review", streamer="CarryMinati", heading="carry", lang="hi")
+    run(db, "/approve 2")
+    assert db.get_clip(2)["scheduled_at"][11:16] == [t for t in rv.slots_for("india") if t > "14:00"][0]
+    assert rv.audience_of(db.get_clip(1)) == "global"
 
 
 def test_approve_selected_platforms_and_now(db):
