@@ -89,11 +89,12 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     db: DB = ctx.bot_data["db"]
     kind, clip_id, *rest = q.data.split(":")
     clip_id = int(clip_id)
+    log.info("button %s", q.data)
     try:
         if kind in ("ap", "apc"):                  # apc = "post anyway" on a flagged clip
             plats = rv.parse_platforms(rest[0].split(",") if rest and rest[0] != "all" else [])
             if kind == "ap" and rv.gate_flags(db.get_clip(clip_id)):
-                await q.answer()
+                await _answer(q)
                 await q.message.reply_text(
                     f"🛑 Case #{clip_id} was flagged by the safety gate:\n"
                     f"{'; '.join(rv.gate_flags(db.get_clip(clip_id)))[:300]}\n\n"
@@ -107,25 +108,41 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         elif kind == "rj":
             result = rv.reject(db, clip_id, "rejected with button")
         else:
-            await q.answer()
+            await _answer(q)
             await q.message.reply_text(
                 f"Edit Case #{clip_id}:\n/title {clip_id} New heading\n/caption {clip_id} New caption\n"
                 f"/bleep {clip_id} 0:12 · /unbleep {clip_id} 0:12\n/schedule {clip_id} 19:30"
             )
             return
     except rv.ReviewError as e:
-        await q.answer(str(e)[:190], show_alert=True)
+        if not await _answer(q, str(e)[:190], alert=True):
+            await q.message.reply_text(str(e))
         return
-    await q.answer("Done")
+    await _answer(q, "Done")
     clip = db.get_clip(clip_id)
-    if kind == "apc":                                     # the confirm prompt is a text message
-        await q.edit_message_text(f"✅ {result}")
-        return
-    await q.edit_message_caption(
-        caption=rv.review_caption(clip) + f"\n\n<b>{result}</b>",
-        parse_mode=ParseMode.HTML,
-        reply_markup=None if kind == "rj" else keyboard(clip_id),
-    )
+    try:
+        if kind == "apc":                                 # the confirm prompt is a text message
+            await q.edit_message_text(f"✅ {result}")
+        else:
+            await q.edit_message_caption(
+                caption=rv.review_caption(clip) + f"\n\n<b>{result}</b>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=None if kind == "rj" else keyboard(clip_id),
+            )
+    except Exception:                  # card couldn't be updated → still tell you what happened
+        log.exception("could not update the review card for #%s", clip_id)
+        await q.message.reply_text(result)
+
+
+async def _answer(q, text: str = "", alert: bool = False) -> bool:
+    """Stops the button spinner. A tap answered late (bot busy or restarting) can't be
+    answered any more — that must not stop the approve/reject from being confirmed."""
+    try:
+        await q.answer(text, show_alert=alert)
+        return True
+    except Exception as e:
+        log.warning("could not answer button: %s", e)
+        return False
 
 
 # ---------- background job: render + send for review --------------------
@@ -243,9 +260,18 @@ def _process_blocking():
     return process_next(DB())  # own connection: runs in a worker thread
 
 
+def backlog_full(db: DB) -> bool:
+    """Saves CPU/GPU: no new clips while a day's worth (one per posting slot) is already
+    waiting for review or a free slot."""
+    waiting = db.conn.execute(
+        "SELECT COUNT(*) FROM clips WHERE status IN ('rerender','ready','in_review') "
+        "OR (status='approved' AND scheduled_at IS NULL)").fetchone()[0]
+    return waiting >= len(settings()["schedule"]["slots"])
+
+
 async def process_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     db: DB = ctx.bot_data["db"]
-    if rv.is_paused(db) or ctx.bot_data.get("processing"):
+    if rv.is_paused(db) or ctx.bot_data.get("processing") or backlog_full(db):
         return
     ctx.bot_data["processing"] = True
     try:
@@ -517,4 +543,7 @@ def run() -> None:
     else:
         log.warning("API backend selected but ANTHROPIC_API_KEY not set — moment finder is off.")
     log.info("GrandTheftClipper bot running. Ctrl+C to stop.")
+    async def on_error(update, ctx):
+        log.error("telegram handler error: %s", ctx.error, exc_info=ctx.error)
+    app.add_error_handler(on_error)
     app.run_polling(allowed_updates=Update.ALL_TYPES)

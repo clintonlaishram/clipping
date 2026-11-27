@@ -97,3 +97,16 @@ def test_paused_pipeline_sends_nothing(env):
     asyncio.run(bot.tick(ctx))
     assert db.get_clip(cid)["status"] == "ready"  # rendered, but held back
     assert fb.videos == []
+
+
+def test_no_new_clips_while_a_days_worth_waits():
+    from gtc import bot
+    from gtc.config import settings
+    from gtc.db import DB
+    db = DB(":memory:")
+    n = len(settings()["schedule"]["slots"])
+    for _ in range(n - 1):
+        db.add_clip(status="in_review", streamer="X", heading="h")
+    assert not bot.backlog_full(db)
+    db.add_clip(status="ready", streamer="X", heading="h")
+    assert bot.backlog_full(db)

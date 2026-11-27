@@ -62,7 +62,7 @@ moments:
   candidates_per_source: 20    # loudest/most-chatty windows sent to Whisper + Claude
   clips_per_source: 3          # best moments turned into clips (max)
   min_candidates: 12            # always give Claude at least this many moments per stream (calm / Hindi streams)
-  min_hook_score: 5            # Claude's 1–10 hook score needed (viewer-made clips: 1 lower)
+  min_hook_score: 6            # Claude's 1–10 hook score needed (viewer-made clips: 1 lower)
   max_clips_per_day: 20        # safety cap on review volume + API cost
   min_seconds: 25             # clip length 25–45 s (sweet spot ~30 s)
   max_seconds: 45
