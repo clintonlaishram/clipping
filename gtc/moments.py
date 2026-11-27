@@ -139,6 +139,7 @@ def process_source(db: DB, row, rank_fn: Callable = ranker.rank) -> list[int]:
         mode = db.get("mode", "normal")
         moments = rank_fn(dict(row), cands, mode)
         by_id = {c["id"]: c for c in cands}
+        log.info("ranker scores: %s", [(m["candidate"], m["hook_score"], m["heading"]) for m in moments])
         keep = []
         # viewer-made clips are already crowd-validated → 1 point lower bar
         bar = cfg["min_hook_score"] - (1 if row["kind"] == "clip" else 0)

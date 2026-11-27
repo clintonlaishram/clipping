@@ -27,7 +27,7 @@ video:
 schedule:
   timezone: "Asia/Kolkata"
   # Default posting slots (local time). Approved clips go to the next free slot.
-  slots: ["09:00", "10:00", "11:30", "13:00", "14:30", "16:00", "17:30", "18:30", "19:30", "21:00", "22:00", "23:30"]   # 12 a day
+  slots: ["09:00", "13:00", "16:00", "18:30", "21:00", "23:30"]   # 6 a day
 
 bleep:
   style: "beep"     # beep | mute
@@ -59,10 +59,10 @@ moments:
   claude_effort: "medium"      # low | medium | high
   process_minutes: 10          # how often the bot processes the next source
   max_vod_hours: 6             # hype-scan at most this much GTA VI time per stream
-  candidates_per_source: 10    # loudest/most-chatty windows sent to Whisper + Claude
+  candidates_per_source: 20    # loudest/most-chatty windows sent to Whisper + Claude
   clips_per_source: 3          # best moments turned into clips (max)
-  min_candidates: 6            # always give Claude at least this many moments per stream (calm / Hindi streams)
-  min_hook_score: 6            # Claude's 1–10 hook score needed (viewer-made clips: 1 lower)
+  min_candidates: 12            # always give Claude at least this many moments per stream (calm / Hindi streams)
+  min_hook_score: 5            # Claude's 1–10 hook score needed (viewer-made clips: 1 lower)
   max_clips_per_day: 20        # safety cap on review volume + API cost
   min_seconds: 25             # clip length 25–45 s (sweet spot ~30 s)
   max_seconds: 45
