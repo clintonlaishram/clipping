@@ -80,6 +80,7 @@ missions:
   mandy:
     enabled: true
     title: "Mandy (rent & kitchen sink)"
+    daily_total: 1               # Mandy clips per day — alternates: comparison one day, single the next
     daily_compare: 1             # 🎭 comparison videos per day (3 creators back to back)
     daily_single: 2              # single-creator Mandy clips per day
     creators_per_video: 3

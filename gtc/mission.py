@@ -309,6 +309,11 @@ def built_today(db: DB, mission: str, kind: str = "compare") -> int:
 
 def daily_target(mission: str, kind: str) -> int:
     c = cfg(mission)
+    if "daily_total" in c:          # e.g. 1 a day: comparison one day, single-creator clip the next
+        if int(c["daily_total"]) <= 0:
+            return 0
+        from datetime import date
+        return int(c["daily_total"]) if kind == KINDS[date.today().toordinal() % len(KINDS)] else 0
     return int(c.get(f"daily_{kind}", c.get("daily", 3) if kind == "compare" else 0))
 
 
