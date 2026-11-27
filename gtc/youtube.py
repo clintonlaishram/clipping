@@ -121,3 +121,14 @@ def status(ids: list[str], service=None) -> dict[str, dict]:
 
 def delete(video_id: str, service=None) -> None:
     (service or _service()).videos().delete(id=video_id).execute()
+
+
+def set_thumbnail(video_id: str, image: Path, service=None) -> None:
+    """Custom thumbnail. Needs a phone-verified channel (youtube.com/verify)."""
+    from googleapiclient.errors import HttpError
+    from googleapiclient.http import MediaFileUpload
+    try:
+        (service or _service()).thumbnails().set(
+            videoId=video_id, media_body=MediaFileUpload(str(image), mimetype="image/jpeg")).execute()
+    except HttpError as e:
+        raise YouTubeError(f"thumbnail upload failed: {getattr(e, 'reason', e)}"[:300])

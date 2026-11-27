@@ -11,6 +11,7 @@
   youtube-login           connect your YouTube channel (opens the browser)
   meta-login              connect your Facebook Page + Instagram (uses META_* in .env)
   due                     show approved posts that are due now
+  meta-pack               copy upcoming clips + IG/FB captions to data/meta_pack (manual scheduling)
   process [--source ID] [--candidates-only]
                           find moments in the next (or given) source → clips for review
 """
@@ -36,6 +37,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("youtube-login")
     sub.add_parser("meta-login")
     sub.add_parser("due")
+    sub.add_parser("meta-pack")
     pr = sub.add_parser("process")
     pr.add_argument("--source", type=int, default=None)
     pr.add_argument("--candidates-only", action="store_true",
@@ -119,6 +121,11 @@ def main(argv: list[str] | None = None) -> None:
         print(f"{'✅' if info.get('ig_username') else '❌'} Instagram: "
               f"{'@' + info['ig_username'] if info.get('ig_username') else 'no Instagram account linked to this Page'}")
         print("You can now delete META_USER_TOKEN from .env — a non-expiring Page token was saved.")
+        return
+    if args.cmd == "meta-pack":
+        from .db import DB
+        from .publisher import meta_pack
+        print(meta_pack(DB()))
         return
     if args.cmd == "due":
         from .publisher import due, texts

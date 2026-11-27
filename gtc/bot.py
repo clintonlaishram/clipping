@@ -263,12 +263,13 @@ def _process_blocking():
 def backlog_full(db: DB) -> bool:
     """Saves CPU/GPU: no new clips while a day's worth (one per posting slot) is already
     waiting for review or scheduled and not yet posted."""
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc)
+    horizon = now + timedelta(hours=24)     # only the next 24h count, so empty slots get filled
     waiting = db.conn.execute(
         "SELECT COUNT(*) FROM clips WHERE status IN ('rerender','ready','in_review')").fetchone()[0]
     waiting += sum(1 for r in db.clips_with_status("scheduled")       # not yet posted
-                   if not r["scheduled_at"] or datetime.fromisoformat(r["scheduled_at"]) > now)
+                   if not r["scheduled_at"] or now < datetime.fromisoformat(r["scheduled_at"]) <= horizon)
     return waiting >= len(settings()["schedule"]["slots"])
 
 

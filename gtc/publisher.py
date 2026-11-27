@@ -117,8 +117,14 @@ def post_one(db: DB, post, uploaders: dict | None = None) -> dict:
         db.log(clip["id"], "post_failed", f"{plat}: {e}"[:300])
         return {"ok": False, "error": str(e)[:200], "final": final}
     note = ""
+    if plat == "yt" and not up.get("yt") and cfg().get("youtube_thumbnail", True):
+        try:
+            from . import thumbnail
+            youtube.set_thumbnail(res["id"], thumbnail.make(clip))
+        except Exception as e:                  # noqa: BLE001 — the video is up; thumbnail is a bonus
+            note = f"thumbnail not set: {e}"[:200]
     if plat == "yt" and res.get("privacy") == "private" and cfg().get("youtube_privacy", "public") == "public":
-        note = "YouTube kept it PRIVATE (API project not verified yet — make it public in YouTube Studio)"
+        note = (note + " · " if note else "") + "YouTube kept it PRIVATE (API project not verified yet — make it public in YouTube Studio)"
     db.conn.execute("UPDATE posts SET status='posted', remote_id=?, url=?, posted_at=?, error=? WHERE id=?",
                     (res["id"], res["url"], now(), note or None, post["id"]))
     db.conn.commit()
@@ -230,4 +236,34 @@ def delete_everywhere(db: DB, clip_id: int, deleters: dict | None = None) -> lis
         except Exception as e:  # noqa: BLE001
             out.append(f"{NAMES[p['platform']]}: delete failed — {str(e)[:120]}")
     db.log(clip_id, "deleted", "; ".join(out))
+    return out
+
+
+# ---------- manual Meta pack (until the Meta API is approved) ----------------
+
+def meta_pack(db: DB, out_dir: Path | None = None, now_dt: datetime | None = None) -> Path:
+    """Copies every scheduled, not-yet-posted clip into a folder with its Instagram /
+    Facebook caption and time, for scheduling by hand in Meta Business Suite."""
+    import shutil
+    from . import DATA
+    from .review import tz
+    now_dt = now_dt or datetime.now(timezone.utc)
+    out = out_dir or DATA / "meta_pack"
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    rows = []
+    for c in sorted(db.clips_with_status("scheduled"), key=lambda c: c["scheduled_at"] or ""):
+        if not c["scheduled_at"] or datetime.fromisoformat(c["scheduled_at"]) <= now_dt or not c["video_path"]:
+            continue
+        when = datetime.fromisoformat(c["scheduled_at"]).astimezone(tz())
+        name = f"{when:%m%d_%H%M}_case{c['id']}"
+        shutil.copy2(c["video_path"], out / f"{name}.mp4")
+        cap = texts(c)["ig"]["caption"]
+        (out / f"{name}.txt").write_text(cap + "\n", encoding="utf-8")
+        rows.append(f"## {when:%a %d %b, %H:%M} IST — Case #{c['id']} · {c['streamer']}\n"
+                    f"Video: {name}.mp4\n\n{cap}\n")
+    (out / "SCHEDULE.md").write_text(
+        "# Meta Business Suite — Reels to schedule (Instagram + Facebook)\n\n" + "\n---\n\n".join(rows),
+        encoding="utf-8")
     return out
