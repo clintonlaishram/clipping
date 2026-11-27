@@ -262,10 +262,13 @@ def _process_blocking():
 
 def backlog_full(db: DB) -> bool:
     """Saves CPU/GPU: no new clips while a day's worth (one per posting slot) is already
-    waiting for review or a free slot."""
+    waiting for review or scheduled and not yet posted."""
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
     waiting = db.conn.execute(
-        "SELECT COUNT(*) FROM clips WHERE status IN ('rerender','ready','in_review') "
-        "OR (status='approved' AND scheduled_at IS NULL)").fetchone()[0]
+        "SELECT COUNT(*) FROM clips WHERE status IN ('rerender','ready','in_review')").fetchone()[0]
+    waiting += sum(1 for r in db.clips_with_status("scheduled")       # not yet posted
+                   if not r["scheduled_at"] or datetime.fromisoformat(r["scheduled_at"]) > now)
     return waiting >= len(settings()["schedule"]["slots"])
 
 
@@ -321,7 +324,7 @@ async def mission_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     ctx.bot_data["mission_busy"] = True
     chat_id = secrets().review_chat_id
     try:
-        found = await asyncio.to_thread(_mission_scan_blocking)
+        found = [] if backlog_full(db) else await asyncio.to_thread(_mission_scan_blocking)
         made = await asyncio.to_thread(_mission_build_blocking)
     except Exception as e:
         log.exception("mission job failed")

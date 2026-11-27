@@ -108,5 +108,7 @@ def test_no_new_clips_while_a_days_worth_waits():
     for _ in range(n - 1):
         db.add_clip(status="in_review", streamer="X", heading="h")
     assert not bot.backlog_full(db)
-    db.add_clip(status="ready", streamer="X", heading="h")
+    db.add_clip(status="scheduled", streamer="X", heading="h", scheduled_at="2000-01-01T09:00:00+05:30")
+    assert not bot.backlog_full(db)                          # already posted time → doesn't count
+    db.add_clip(status="scheduled", streamer="X", heading="h", scheduled_at="2999-01-01T09:00:00+05:30")
     assert bot.backlog_full(db)
