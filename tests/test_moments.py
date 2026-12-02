@@ -129,6 +129,15 @@ def test_vod_to_review_clips(env):
     assert src["status"] == "done"
 
 
+def test_plain_reaction_needs_a_higher_score(env):
+    db, _ = env
+    bar = settings()["moments"]["min_hook_score"]
+    react = {**moment(0, hook=bar), "style": "reaction"}       # English reaction at the bar: repost-like
+    gameplay = {**moment(1, hook=bar), "style": "gameplay"}   # our own meme/tip edit at the bar: kept
+    _, ids = moments.process_next(db, lambda s, c, m: [react, gameplay])
+    assert len(ids) == 1 and json.loads(db.get_clip(ids[0])["moment_json"])["style"] == "gameplay"
+
+
 def test_short_moment_is_extended_and_long_one_capped(env):
     db, calls = env
     moments.process_next(db, lambda s, c, m: [moment(0, start=2, end=5), moment(1, start=0, end=59)])
@@ -150,3 +159,50 @@ def test_daily_cap(env, monkeypatch):
     db, _ = env
     monkeypatch.setattr(moments, "clips_today", lambda db: 999)
     assert moments.process_next(db, lambda *a: []) is None
+
+
+def test_topic_hits_find_easter_eggs_and_money_tips():
+    from gtc.moments import topic_hits
+    w = [(100, "yo"), (101, "is"), (102, "that"), (103, "an"), (104, "easter"), (105, "egg"),
+         (130, "secret"), (300, "you"), (301, "can"), (302, "make"), (303, "money"), (9000, "money")]
+    hits = topic_hits(w, [[0, 5000]])
+    assert [h[1] for h in hits] == ["easter egg", "money tip"]   # 130 too close, 9000 outside GTA part
+
+
+def test_is_repeat_catches_same_joke():
+    from gtc.moments import is_repeat
+    recent = ["WHO CLOCKED VICKI'S SCAM FIRST? 💊 — three streamers", "Jason had ONE job: open the gate 💀"]
+    assert is_repeat("Who clocked Vicki's scam first? 👀", recent)
+    assert is_repeat("Jason had one job: open the gate", recent)
+    assert not is_repeat("Who is this NPC? 😭", recent)
+    assert not is_repeat("5 stars in 10 seconds 🚨", [])
+
+
+def test_ranker_message_lists_already_made():
+    from gtc.ranker import build_user_message
+    src = {"streamer": "x", "lang": "en", "kind": "vod", "title": "t", "already_made": ["Old joke 💀"]}
+    msg = build_user_message(src, [], "normal")
+    assert "ALREADY MADE" in msg and "- Old joke 💀" in msg
+
+
+def test_audio_only_download_is_not_ready(tmp_path):
+    import subprocess
+    import pytest
+    from gtc.download import DownloadIncomplete, _check_video
+    f = tmp_path / "stub.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc", "-t", "0.05", str(f)], check=True)
+    with pytest.raises(DownloadIncomplete):
+        _check_video(f, 30)
+    assert not f.exists()
+
+
+def test_not_ready_source_waits(tmp_path):
+    from gtc.db import DB, now
+    from gtc.moments import next_source
+    db = DB(tmp_path / "t.sqlite3")
+    db.conn.execute("INSERT INTO sources (platform,item_id,streamer,kind,url,status,error,updated_at,first_seen) "
+                    "VALUES ('yt','a','x','vod','u','new','not ready: 0s',?,?)", (now(), now()))
+    db.conn.commit()
+    assert next_source(db) is None
+    db.conn.execute("UPDATE sources SET updated_at='2000-01-01T00:00:00+00:00'")
+    assert next_source(db) is not None

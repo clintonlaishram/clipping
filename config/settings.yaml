@@ -13,7 +13,8 @@ brand:
   fonts:
     heading: "/System/Library/Fonts/Supplemental/Impact.ttf"
     body: "/System/Library/Fonts/Supplemental/Arial Black.ttf"
-  end_card_seconds: 1.5
+    plain: "/System/Library/Fonts/HelveticaNeue.ttc"   # meme-page style title (normal font)
+  end_card_seconds: 1.0          # animated sunset card (builds in ~0.5 s); the sound fades out under it
   end_card_text: "FOLLOW FOR MORE HEISTS"
 
 video:
@@ -22,16 +23,24 @@ video:
   fps: 30
   max_seconds: 60
   encoder: "h264_videotoolbox"   # Apple hardware encoder; fallback: libx264
-  bitrate: "8M"
+  bitrate: "12M"                  # higher bitrate so the platforms' re-encode starts from a sharp file
+  # colour grade + sharpening on every clip (richer colour, lifted shadows, warm highlights);
+  # delete the line to turn it off
+  # YouTube upload = 4K master (lanczos upscale + fine sharpening, HEVC). YouTube gives 1440p+
+  # uploads its better codec, so Shorts look crisper even on 1080p phones. IG/FB stay 1080p (their max).
+  master_4k: {enabled: true, width: 2160, height: 3840, bitrate: "45M", sharpen: 0.45}
+  grade: "curves=all='0/0.03 0.25/0.30 0.75/0.80 1/1',eq=contrast=1.06:saturation=1.22,colorbalance=rm=0.03:bm=0.02:rh=0.04:bh=-0.03,unsharp=5:5:0.7:5:5:0.0"
 
 schedule:
   timezone: "Asia/Kolkata"
   # Default posting slots (local time). Approved clips go to the next free slot.
-  slots: ["06:30", "08:30", "13:00", "19:30", "21:30", "23:30"]   # 6 a day (all audiences)
+  # 6 a day: a new channel grows on steady quality, not volume (weak Shorts shrink the next test audience)
+  slots: ["01:30", "04:30", "06:30", "13:00", "19:30", "23:30"]   # 6 a day (all audiences)
   # Each clip goes to the next free slot of its audience:
   audience_slots:
-    global: ["06:30", "08:30", "23:30"]   # US evening (8–10 pm ET) and UK evening / US lunch
-    india: ["13:00", "19:30", "21:30"]    # Indian lunch break and prime time
+    # YouTube views (27–30 Nov): global slots ~3× India; 23:30 IST (UK evening / US lunch) best
+    global: ["23:30", "01:30", "04:30", "06:30"]   # UK evening / US afternoon → US evening (6–8 pm ET)
+    india: ["13:00", "19:30"]    # Indian lunch break and prime time (Hindi clips also go to IG/FB pack)
 
 bleep:
   style: "beep"     # beep | mute
@@ -51,6 +60,11 @@ sources:
   max_vods_per_streamer: 3
   min_clip_views: 500       # ignore tiny Twitch clips
   notify_new: true          # Telegram summary when new GTA VI sources appear
+  search:                   # full GTA VI gameplay from ANY YouTube channel (this month's uploads)
+    queries: ["GTA 6 full gameplay", "GTA 6 walkthrough part", "GTA 6 lets play"]
+    max_results: 20
+    min_minutes: 20         # full sessions only, not edits/shorts
+    min_views: 50000
   keywords: ["gta", "grand theft auto", "vice city", "leonida", "gtavi", "gta6", "gta 6", "gta vi"]
   youtube_cookies: "safari"  # browser whose YouTube login gets past the "not a bot" check ("" = off)
   youtube_format: "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b"
@@ -61,35 +75,50 @@ moments:
   subscription_model: "opus"    # Claude Code model alias for the subscription backend
   claude_model: "claude-opus-5-5"   # API backend model
   claude_effort: "medium"      # low | medium | high
-  process_minutes: 10          # how often the bot processes the next source
+  process_minutes: 5           # raised 1 Dec (was 10)
+  make_hours: ["22:00", "09:00"]   # IST: only find/make new clips at night (Mac free by day); posting + review run all day
   max_vod_hours: 6             # hype-scan at most this much GTA VI time per stream
   candidates_per_source: 20    # loudest/most-chatty windows sent to Whisper + Claude
-  clips_per_source: 3          # best moments turned into clips (max)
+  clips_per_source: 2          # only the 2 strongest moments per stream (quality over volume)
   min_candidates: 12            # always give Claude at least this many moments per stream (calm / Hindi streams)
-  min_hook_score: 6            # Claude's 1–10 hook score needed (viewer-made clips: 1 lower)
-  max_clips_per_day: 20        # safety cap on review volume + API cost
-  min_seconds: 25             # clip length 25–45 s (sweet spot ~30 s)
-  max_seconds: 45
+  min_hook_score: 6            # Claude's 1–10 hook score needed (viewer-made clips: 1 lower; English plain reactions: 1 higher)
+  min_hook_score_hi: 5         # Hindi streamers (Indian slots)
+  max_clips_per_day: 35        # raised 1 Dec: fill the week (was 12)
+  fill_until: 2026-12-06       # keep making clips until every slot up to this day (IST) has one; remove to go back to 24 h ahead
+  min_seconds: 15             # clip length 15–28 s — IG/FB viewers leave around 10 s, so short + hook first
+  max_seconds: 28
 
 posting:
   youtube_privacy: "public"        # public | unlisted | private
+  # Upload at the slot time: Shorts pre-scheduled 8–25 h ahead got 0–5 views vs ~14 uploaded live
+  youtube_native_schedule: false
+  youtube_playlists: true          # add each Short to its streamer's / mission's playlist
+  youtube_thumbnail: false         # custom thumbnails need a phone-verified channel; turn on after youtube.com/verify
   graph_version: "v23.0"           # Meta Graph API version
   platform_offsets_min: {yt: 0, ig: 7, fb: 15}   # stagger posts after the slot time
   check_minutes: 1                 # how often the bot looks for due posts
   monitor_hours: 6                 # YouTube copyright/rejection check
+  # Facebook Reels only take off in Indian afternoon/evening: the meta-pack gives FB its own time
+  fb_times: {"01:30": "17:00", "04:30": "16:00", "06:30": "18:00", "08:30": "20:30", "23:30": "22:30"}
+  ig_max_per_day: 3        # meta-pack: Instagram reels per day (FB gets every clip)
+  ig_min_gap_hours: 4      # meta-pack: hours between Instagram reels
 
 # Phase 7 — mission focus: find one story mission in every creator's streams and
 # build reaction-comparison Shorts (same scene, several creators back to back).
+# Across all missions together (Mandy and Vicki take turns, one a day)
+mission_limits:
+  compare_per_day: 1
+  single_per_day: 0
+
 missions:
   mandy:
-    enabled: true
+    enabled: false
     title: "Mandy (rent & kitchen sink)"
-    daily_total: 1               # Mandy clips per day — alternates: comparison one day, single the next
-    daily_compare: 1             # 🎭 comparison videos per day (3 creators back to back)
-    daily_single: 2              # single-creator Mandy clips per day
+    daily_compare: 1             # 1 Mandy clip a day, always a 🎭 comparison (3 creators back to back) —
+    daily_single: 0              #   our own edit, so it counts as original content for monetisation
     creators_per_video: 3
-    seconds_per_creator: 12      # each creator's piece in a comparison
-    single_seconds: 35           # a single-creator Mandy clip
+    seconds_per_creator: 9       # each creator's piece in a comparison (3 × 9 s ≈ 27 s)
+    single_seconds: 25           # a single-creator Mandy clip
     # The beat to compare: Jason fixing the kitchen sink while Mandy stands over him
     # in her bikini. Pieces start `beat_offset` seconds before this line.
     beat: "what you can learn from a little scrolling on snapmatic"
@@ -116,3 +145,34 @@ missions:
       - "so i sent the rent"
     hashtags: ["#GTA6", "#Mandy", "#GTA6Mandy", "#streamers", "#gaming"]
     tame_clanks: false           # true = turn down sharp metal clanks (can also catch shouts)
+  vicki:
+    enabled: false
+    title: "Vicki (the painkiller scam)"
+    scene: "Lucia buys painkillers from Vicki, then Jason realises they're cheap 24/7 store pills"
+    daily_compare: 1             # 1 Vicki clip a day, always a comparison (original edit)
+    daily_single: 0
+    creators_per_video: 3
+    seconds_per_creator: 9
+    single_seconds: 25
+    # The beat: Jason sees the pills are from 24/7 → Lucia got scammed (streamers lose it)
+    beat: "i think she got these from"
+    beat_offset: -4
+    beat_alts:
+      - ["she said to start with half", 8]
+      - ["i got them from vicki the girl from a few doors down", 12]
+    scan_hours: 14               # Vicki comes later than Mandy (Speed: ~11 h into stream 2)
+    streams_per_creator: 4
+    door: "there's a lovely lady called vicki"
+    anchors:
+      - "there's a lovely lady called vicki"
+      - "sorry officer but i'm fresh out"
+      - "do you normally knock on people's doors begging for drugs"
+      - "she's staying at her grandma's"
+      - "start with half and then"
+      - "i got them from vicki the girl from a few doors down"
+      - "i think she got these from"
+      - "we're going to go see my friend dunk"
+      - "go scoop by delights and grab my paycheck"
+    hashtags: ["#GTA6", "#Vicki", "#GTA6Vicki", "#streamers", "#gaming"]
+    tame_clanks: false
+    # Not her cabaret dance — strip-club scene, not for this channel.

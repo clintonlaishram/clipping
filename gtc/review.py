@@ -102,7 +102,7 @@ def slots_for(audience: str | None) -> list[str]:
 def next_free_slot(db: DB, now: datetime | None = None, audience: str | None = None) -> datetime:
     now = (now or datetime.now(tz())).astimezone(tz())
     taken = {
-        r["scheduled_at"] for r in db.clips_with_status("scheduled") if r["scheduled_at"]
+        r["scheduled_at"] for r in db.booked(now) if r["scheduled_at"]
     }
     for day in range(0, 14):
         date = (now + timedelta(days=day)).date()
@@ -254,7 +254,7 @@ def is_paused(db: DB) -> bool:
 
 def queue_text(db: DB) -> str:
     review = db.clips_with_status("in_review", "ready", "rerender")
-    sched = db.clips_with_status("scheduled")
+    sched = db.booked()
     lines = [f"📋 Waiting for review: {len(review)}"]
     lines += [f"  • #{c['id']} {c['streamer'] or ''} — {c['heading']} ({c['status']})" for c in review[:15]]
     lines.append(f"🕒 Scheduled: {len(sched)}")
@@ -286,7 +286,7 @@ HELP = """🎬 GrandTheftClipper commands
 /schedule 142 19:30 — post at a time
 /bleep 142 0:31 — add a bleep · /unbleep 142 0:05 — remove
 /bleepstyle beep|mute · /bleeplevel light|medium|strict · /addword word
-/layout 142 fit|split|crop|auto — change a clip's layout
+/layout 142 split|bubble|gameplay|crop|fit|auto — change a clip's layout
 /captions on|off
 /dropped — clips the safety gate stopped · /force 142 — send a HIGH-risk one anyway
 
@@ -297,7 +297,7 @@ HELP = """🎬 GrandTheftClipper commands
 /claude question — ask Claude about the channel (reply to continue, /claude new to restart)
 /mandy — Mandy mission progress · /mandy build — a 3-creator comparison now · /mandy single — one creator's clip now · /mandy redo 10 — regenerate a Mandy clip from scratch · /mandy drop name / add name — leave a creator out of Mandy clips
 /spicy · /safe — picking mode
-/queue · /stats · /pause · /resume · /whoami
+/queue · /stats · /views · /pause · /resume · /whoami
 
 🔎 Sources
 /sources — GTA VI streams & clips waiting to be clipped
@@ -335,7 +335,8 @@ def review_caption(clip) -> str:
     if "layout_json" in keys and clip["layout_json"]:
         lay = json.loads(clip["layout_json"]).get("type", "fit")
         cap = json.loads(clip["captions_json"] or "{}") if clip["captions_json"] else {}
-        icon = {"split": "📷 facecam split", "crop": "🎯 face crop", "fit": "🖼️ full frame"}.get(lay, lay)
+        icon = {"split": "📷 facecam split", "crop": "🎯 face crop", "fit": "🖼️ full frame",
+                "gameplay": "🎮 full gameplay", "bubble": "🫧 gameplay + face bubble"}.get(lay, lay)
         cl = {"en": "English", "hinglish": "Hinglish"}.get(cap.get("lang"), cap.get("lang") or "none")
         lines.append(f"{icon} · 💬 captions: {cl}")
     if moment.get("type") == "compare":
@@ -461,15 +462,15 @@ def handle_command(db: DB, cmd: str, args: list[str], now: datetime | None = Non
         db.set("bleep_level", lvl)
         return f"🔇 Bleep level: {lvl} (applies to clips prepared from now on)."
     if cmd == "layout":
-        if len(args) < 2 or args[1].lower() not in ("fit", "split", "crop", "auto"):
-            raise ReviewError("Example: /layout 142 fit   (fit · split · crop · auto)")
+        if len(args) < 2 or args[1].lower() not in ("fit", "split", "crop", "gameplay", "bubble", "auto"):
+            raise ReviewError("Example: /layout 142 bubble   (split · bubble · gameplay · crop · fit · auto)")
         clip = _editable(db, parse_id(args[0]))
         kind = args[1].lower()
         lay = json.loads(clip["layout_json"] or "{}")
         if kind == "auto":
             db.update_clip(clip["id"], prepared=0, status="rerender")
         else:
-            if kind == "split" and not lay.get("cam"):
+            if kind in ("split", "bubble") and not lay.get("cam"):
                 raise ReviewError("No facecam was found in this clip — try fit or crop.")
             if kind == "crop" and lay.get("face_cx") is None:
                 face = lay.get("face")      # follow the facecam's face, else the centre

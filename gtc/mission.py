@@ -379,21 +379,28 @@ def heading_for(names: list[str], quotes: list[str], mission: str, ask=None) -> 
     """Claude writes the title/caption; a fixed template if that fails."""
     c = cfg(mission)
     single = len(names) == 1
+    scene = c.get("scene", "Jason fixing the kitchen sink")
     fallback = {"heading": (f"{names[0].upper()} FIXING MANDY'S SINK 😭" if single else
-                            "STREAMERS FIXING MANDY'S SINK 😳") if mission == "mandy" else f"{mission.upper()} 😳",
-                "caption": (f"{names[0]} vs Mandy's kitchen sink 😭" if single else
+                            "STREAMERS FIXING MANDY'S SINK 😳") if mission == "mandy" else
+                           (f"{names[0].upper()} MEETS {mission.upper()} 😭" if single else
+                            f"{len(names)} STREAMERS VS {mission.upper()} 😭"),
+                "caption": (f"{names[0]} vs {scene} 😭" if single else
                             f"Same moment, {len(names)} reactions — {', '.join(names)} 😭 Who did it best?"),
                 "spice": 4}
     try:
         from .ranker import ask as default_ask
         res = (ask or default_ask)(
             "You write titles for a GTA VI clipping channel's YouTube Shorts / Reels. Punchy, ALL CAPS "
-            "heading ≤ 45 characters with one emoji; a one-line caption that makes people comment. "
+            "heading ≤ 45 characters (4–7 words) with one emoji — a relatable or curious line a "
+            "stranger gets instantly (e.g. \"NOBODY EXPECTED MANDY TO DO THIS 😭\"), true to the clip. "
+            "Caption: one line, then a comment bait (\"Who reacted best? 👇\") or a share nudge "
+            "(\"Send this to your GTA squad 👀\"), then 3–5 hashtags: #GTA6 plus fitting ones from "
+            "#GTA6Funny #GTA6Mandy #GTA6Story #ViceCity #GTAVI #Gaming — never #fyp/#viral spam. "
             "No real-person sexual content, no slurs; tease the reactions, not the character's body.",
             (f"Format: one streamer's reaction to a GTA VI story moment — {c.get('title', mission)}, "
-             f"Jason fixing the kitchen sink: {names[0]}." if single else
-             f"Format: the same GTA VI story moment — {c.get('title', mission)}, Jason fixing the kitchen "
-             f"sink — shown as {len(names)} streamers' reactions back to back: {', '.join(names)}. "
+             f"{scene}: {names[0]}." if single else
+             f"Format: the same GTA VI story moment — {c.get('title', mission)}, {scene} "
+             f"— shown as {len(names)} streamers' reactions back to back: {', '.join(names)}. "
              f"The heading must be about the comparison as a whole (e.g. how differently they reacted), "
              f"not about one streamer.") +
             "\nWhat they said:\n" +

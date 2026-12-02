@@ -153,3 +153,24 @@ def test_is_gta_skips_the_old_games():
     assert not src.is_gta("Grand Theft Auto: San Andreas part 3")
     assert src.is_gta("Welcome to Vice City! GTA 6 LIVE")
     assert src.is_gta("Welcome to Vice City!")
+
+
+def test_search_finds_full_gameplay_from_any_channel(env):
+    db, f = env
+    f.lists["results?search_query="] = [
+        {"id": "s1", "title": "GTA 6 Walkthrough Part 3 - HEIST", "duration": 3600, "view_count": 900000,
+         "channel": "SomeLetsPlayer"},
+        {"id": "s2", "title": "GTA 6 Full Game Walkthrough No Commentary", "duration": 90000,
+         "view_count": 2000000, "channel": "Quiet"},
+        {"id": "s3", "title": "GTA 6 in 60 seconds", "duration": 60, "view_count": 5000000, "channel": "Edits"},
+        {"id": "s4", "title": "GTA 6 gameplay", "duration": 4000, "view_count": 100, "channel": "Tiny"},
+        {"id": "s5", "title": "GTA 6 LIVE", "live_status": "is_live", "view_count": 9e6, "channel": "Live"},
+        {"id": "s6", "title": "GTA 5 RP funny", "duration": 4000, "view_count": 9e6, "channel": "Old"},
+    ]
+    res = src.scan(db, f.flat_list, f.info)
+    r = rows(db)
+    assert "s1" in r and r["s1"]["status"] == "new" and r["s1"]["streamer"] == "SomeLetsPlayer"
+    assert not {"s2", "s3", "s4", "s5", "s6"} & set(r)
+    assert any(x["item_id"] == "s1" for x in res.new)
+    src.scan(db, f.flat_list, f.info)              # no duplicates on rescan
+    assert db.conn.execute("SELECT COUNT(*) FROM sources WHERE item_id='s1'").fetchone()[0] == 1

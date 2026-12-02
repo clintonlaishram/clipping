@@ -160,8 +160,89 @@ def _glow_box(img: Image.Image, box, color, radius: int = 28, blur: int = 18) ->
     img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(blur)))
 
 
+def _soft_shadow(img: Image.Image, box, radius: int, alpha: int = 110, blur: int = 14,
+                 dy: int = 8) -> None:
+    """A soft drop shadow under a card/label so it lifts off busy gameplay."""
+    sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    x0, y0, x1, y1 = box
+    ImageDraw.Draw(sh).rounded_rectangle((x0, y0 + dy, x1, y1 + dy), radius=radius,
+                                         fill=(0, 0, 0, alpha))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(blur)))
+
+
+TITLE_STYLES = ("box", "plain", "outline", "label")
+
+
+def _plain_font(size: int) -> ImageFont.FreeTypeFont:
+    path = settings()["brand"]["fonts"].get("plain", "/System/Library/Fonts/HelveticaNeue.ttc")
+    try:
+        return ImageFont.truetype(path, size, index=1)          # Helvetica Neue Bold
+    except Exception:  # noqa: BLE001
+        return ImageFont.truetype(path, size)
+
+
+def _title_plain(img: Image.Image, heading: str, top: int) -> int:
+    """Meme-page title: normal font, sentence case, white on a dark strip. Returns its bottom."""
+    W = img.width
+    d = ImageDraw.Draw(img)
+    for size in range(60, 38, -4):
+        font = _plain_font(size)
+        lines = _wrap(d, heading, font, W - 2 * SIDE)
+        if len(lines) <= 3:
+            break
+    line_h = int(font.size * 1.25)
+    bottom = top + 44 + line_h * len(lines)
+    strip = Image.new("RGBA", (W, bottom - top + 20), (0, 0, 0, 215))
+    img.alpha_composite(strip, (0, top - 20))
+    y = top + 18
+    for line in lines:
+        draw_rich(img, (SIDE, y), line, font, (255, 255, 255, 255))
+        y += line_h
+    return bottom
+
+
+def _title_label(img: Image.Image, heading: str, top: int) -> int:
+    """TikTok-style title: black normal-font text on white rounded labels, centred."""
+    W = img.width
+    d = ImageDraw.Draw(img)
+    for size in range(58, 38, -4):
+        font = _plain_font(size)
+        lines = _wrap(d, heading, font, W - 2 * SIDE - 60)
+        if len(lines) <= 3:
+            break
+    line_h = int(font.size * 1.32)
+    y = top + 10
+    for line in lines:
+        lw = measure(d, line, font)
+        x0 = (W - lw) / 2 - 26
+        _soft_shadow(img, (x0, y - 6, x0 + lw + 52, y + line_h - 4), 18, alpha=90, blur=10, dy=5)
+        ImageDraw.Draw(img).rounded_rectangle((x0, y - 6, x0 + lw + 52, y + line_h - 4), radius=18,
+                                              fill=(255, 255, 255, 250))
+        draw_rich(img, ((W - lw) / 2, y + int(font.size * 0.08)), line, font, (0, 0, 0, 255))
+        y += line_h
+    return y + 10
+
+
+def _title_outline(img: Image.Image, heading: str, top: int) -> int:
+    """Classic meme title: big white Impact caps, thick black outline, no box."""
+    W = img.width
+    d = ImageDraw.Draw(img)
+    font, lines = _fit_heading(d, heading.upper(), W - 2 * SIDE)
+    font = _font("heading", min(font.size + 16, 112))
+    lines = _wrap(d, heading.upper(), font, W - 2 * SIDE)[:3]
+    line_h = int(font.size * 1.08)
+    y = top
+    for line in lines:
+        lw = measure(d, line, font)
+        draw_rich(img, ((W - lw) / 2, y), line, font, (255, 255, 255, 255), stroke=9,
+                  stroke_fill=(0, 0, 0, 255))
+        y += line_h
+    return y + 10
+
+
 def make_overlay(heading: str, case_no: int, spice: int, out: Path,
-                 watermark_y: int | None = None, tag: str | None = None) -> dict:
+                 watermark_y: int | None = None, tag: str | None = None,
+                 title_style: str = "box") -> dict:
     """Top heading block + Wanted Level + watermark. (case_no is no longer drawn —
     the "CASE #" pill was removed; it stays in the signature for callers.)
 
@@ -179,12 +260,25 @@ def make_overlay(heading: str, case_no: int, spice: int, out: Path,
     if tag:
         tag_font = _font("body", 34)
         tw = int(measure(d, tag, tag_font))
-        tag_box = (SIDE, SAFE_TOP, SIDE + tw + 48, SAFE_TOP + 62)
-        d.rounded_rectangle(tag_box, radius=31, fill=_hex(c["cyan"]))
-        draw_rich(img, (SIDE + 24, SAFE_TOP + 9), tag, tag_font, _hex(c["dark"]))
+        tag_box = (SIDE, SAFE_TOP, SIDE + tw + 78, SAFE_TOP + 62)
+        _soft_shadow(img, tag_box, 31)
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle(tag_box, radius=31, fill=(12, 12, 20, 200),
+                            outline=(255, 255, 255, 70), width=2)
+        d.ellipse((SIDE + 22, SAFE_TOP + 22, SIDE + 40, SAFE_TOP + 40), fill=_hex(c["cyan"]))
+        draw_rich(img, (SIDE + 54, SAFE_TOP + 9), tag, tag_font, _hex(c["white"]))
         d = ImageDraw.Draw(img)
         stars_x = tag_box[2] + 24
-    draw_stars(d, stars_x, SAFE_TOP - 3, max(1, min(6, spice)), size=32, gap=10)
+    if title_style == "box" or tag:
+        draw_stars(d, stars_x, SAFE_TOP - 3, max(1, min(6, spice)), size=32, gap=10)
+
+    if title_style in ("plain", "outline", "label"):
+        top = SAFE_TOP + (62 + 26 if tag else 0)
+        bottom = {"plain": _title_plain, "outline": _title_outline,
+                  "label": _title_label}[title_style](img, heading, top)
+        box = (SIDE, top, W - SIDE, bottom)
+        d = ImageDraw.Draw(img)
+        return _finish_overlay(img, d, s, c, W, H, box, watermark_y, out)
 
     # Heading box
     max_w = W - 2 * SIDE - 60
@@ -192,21 +286,29 @@ def make_overlay(heading: str, case_no: int, spice: int, out: Path,
     line_h = int(font.size * 1.12)
     top = SAFE_TOP + 62 + 26
     box = (SIDE, top, W - SIDE, top + 40 + line_h * len(lines))
-    _glow_box(img, box, _hex(c["pink"], 220))
+    _soft_shadow(img, box, 24)
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle(box, radius=28, fill=_hex(c["dark"], 235), outline=_hex(c["pink"]), width=6)
+    d.rounded_rectangle(box, radius=24, fill=_hex(c["dark"], 225), outline=(255, 255, 255, 45), width=2)
+    # slim brand accent along the top edge of the card
+    d.rounded_rectangle((box[0] + 40, box[1] - 3, box[0] + 160, box[1] + 3), radius=3,
+                        fill=_hex(c["pink"]))
     y = top + 20
     for line in lines:
         lw = measure(d, line, font)
         draw_rich(img, ((W - lw) / 2, y), line, font, _hex(c["white"]), shadow=(0, 0, 0, 200))
         y += line_h
 
+    return _finish_overlay(img, d, s, c, W, H, box, watermark_y, out)
+
+
+def _finish_overlay(img, d, s, c, W, H, box, watermark_y, out) -> dict:
     # Watermark (left side, above the bottom UI zone)
-    wm_font = _font("body", 32)
+    wm_font = _font("body", 28)
     handle = s["brand"]["handle"]
     wm_y = watermark_y if watermark_y is not None else H - SAFE_BOTTOM - 150
-    d.text((SIDE + 2, wm_y + 2), handle, font=wm_font, fill=(0, 0, 0, 140))
-    d.text((SIDE, wm_y), handle, font=wm_font, fill=_hex(c["white"], 190))
+    d = ImageDraw.Draw(img)
+    d.text((SIDE + 2, wm_y + 2), handle, font=wm_font, fill=(0, 0, 0, 110))
+    d.text((SIDE, wm_y), handle, font=wm_font, fill=_hex(c["white"], 165))
 
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out)
@@ -242,3 +344,152 @@ def make_end_card(out: Path) -> None:
 
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out)
+
+
+# ---------- animated "sunset" end card (original design) ---------------
+#
+# Drawn as separate transparent layers so ffmpeg can animate them over the clip's
+# last frames: a see-through purple→pink→orange sunset tint, a neon frame with palm
+# silhouettes and a striped sun, the page name with a neon glow, and the follow line.
+
+END_VERSION = 2
+SUNSET = ("#2B1E6B", "#6B3FA0", "#E2559B", "#FF9A5A")     # top → bottom
+
+
+def _lerp(a, b, t):
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(len(a)))
+
+
+def _gradient(W: int, H: int, stops: list[str], alpha_top: int, alpha_bottom: int) -> Image.Image:
+    cols = [_hex(c)[:3] for c in stops]
+    img = Image.new("RGBA", (W, H))
+    px = img.load()
+    for y in range(H):
+        t = y / (H - 1) * (len(cols) - 1)
+        i = min(int(t), len(cols) - 2)
+        r, g, b = _lerp(cols[i], cols[i + 1], t - i)
+        a = int(alpha_top + (alpha_bottom - alpha_top) * y / (H - 1))
+        for x in range(W):
+            px[x, y] = (r, g, b, a)
+    return img
+
+
+def _palm(d: ImageDraw.ImageDraw, x: float, base_y: float, h: float, lean: float, color) -> None:
+    """A palm-tree silhouette: a curved trunk and a fan of drooping fronds."""
+    pts = []
+    for i in range(21):
+        t = i / 20
+        pts.append((x + lean * h * t * t, base_y - h * t))
+    for i in range(len(pts) - 1):
+        wdt = int(h * 0.045 * (1 - 0.5 * i / 20)) + 2
+        d.line([pts[i], pts[i + 1]], fill=color, width=wdt)
+    tx, ty = pts[-1]
+    for ang in (-170, -140, -110, -70, -40, -10, 200, 160):
+        a = math.radians(ang)
+        L = h * 0.42
+        frond = []
+        for j in range(13):
+            s = j / 12
+            fx = tx + math.cos(a) * L * s
+            fy = ty + math.sin(a) * L * s + (L * 0.55) * s * s       # droop
+            frond.append((fx, fy))
+        for j in range(len(frond) - 1):
+            d.line([frond[j], frond[j + 1]], fill=color, width=max(3, int(h * 0.035 * (1 - j / 12))))
+        for j in range(2, 12):                                        # leaflets
+            fx, fy = frond[j]
+            k = h * 0.06 * (1 - j / 14)
+            d.line([(fx, fy), (fx + math.cos(a + 1.2) * k, fy + math.sin(a + 1.2) * k + k * 0.6)],
+                   fill=color, width=3)
+            d.line([(fx, fy), (fx + math.cos(a - 1.2) * k, fy + math.sin(a - 1.2) * k + k * 0.6)],
+                   fill=color, width=3)
+
+
+def _neon(layer: Image.Image, radius: int = 18, boost: int = 2) -> Image.Image:
+    """Adds a soft glow under bright strokes."""
+    glow = layer.filter(ImageFilter.GaussianBlur(radius))
+    out = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+    for _ in range(boost):
+        out.alpha_composite(glow)
+    out.alpha_composite(layer)
+    return out
+
+
+def make_end_layers(out_dir: Path) -> dict[str, Path]:
+    """Writes the end-card layers (cached per END_VERSION) and returns their paths:
+    tint, scene (sun + palms + frame), name (+glow), cta."""
+    s = settings()
+    W, H = s["video"]["width"], s["video"]["height"]
+    c = s["brand"]["colors"]
+    out_dir = Path(out_dir) / f"end_v{END_VERSION}"
+    paths = {k: out_dir / f"{k}.png" for k in ("tint", "scene", "name", "cta")}
+    if all(p.exists() for p in paths.values()):
+        return paths
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. sunset tint — the clip still shows through (more at the top)
+    _gradient(W, H, list(SUNSET), 150, 225).save(paths["tint"])
+
+    # 2. scene: striped sun on the horizon, palms, neon frame
+    scene = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(scene)
+    sun_c, sun_r, hz = (W // 2, 1300), 250, 1420
+    sun = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sun)
+    for y in range(sun_c[1] - sun_r, hz):
+        t = (y - (sun_c[1] - sun_r)) / (2 * sun_r)
+        col = _lerp(_hex("#FFD36E")[:3], _hex("#FF4F9A")[:3], min(1, t))
+        dy = y - sun_c[1]
+        if abs(dy) > sun_r:
+            continue
+        half = math.sqrt(sun_r * sun_r - dy * dy)
+        band = (y - sun_c[1]) // 22
+        if y > sun_c[1] - 40 and band % 2 == 1 and (y % 22) < 4 + 2 * band:   # synthwave stripes
+            continue
+        sd.line([(sun_c[0] - half, y), (sun_c[0] + half, y)], fill=col + (235,))
+    scene.alpha_composite(_neon(sun, 40, 1))
+    d = ImageDraw.Draw(scene)
+    d.rectangle([0, hz, W, H], fill=_hex("#1A0F3A", 235))                        # ground
+    for i in range(1, 9):                                                         # perspective grid
+        y = hz + int((i / 8) ** 2 * (H - hz))
+        d.line([(0, y), (W, y)], fill=_hex(c["pink"], 90), width=2)
+    for i in range(-8, 9):
+        d.line([(W / 2 + i * 30, hz), (W / 2 + i * 260, H)], fill=_hex(c["pink"], 70), width=2)
+    sil = _hex("#140A2E", 255)
+    _palm(d, 120, hz + 30, 560, 0.18, sil)
+    _palm(d, 250, hz + 40, 380, -0.12, sil)
+    _palm(d, W - 130, hz + 30, 620, -0.2, sil)
+    _palm(d, W - 300, hz + 45, 340, 0.1, sil)
+    frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(frame).rounded_rectangle([70, 330, W - 70, H - 330], radius=46,
+                                            outline=_hex(c["cyan"]), width=7)
+    scene.alpha_composite(_neon(frame, 16, 2))
+    scene.save(paths["scene"])
+
+    # 3. page name — big neon lettering, one word per line
+    name = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    nd = ImageDraw.Draw(name)
+    f = _font("heading", 150)
+    words = s["brand"]["name"].split()
+    y = 470
+    for i, word in enumerate(words):
+        w = nd.textlength(word, font=f)
+        nd.text(((W - w) / 2, y), word, font=f, fill=_hex(c["white"]),
+                stroke_width=5, stroke_fill=_hex([c["pink"], c["cyan"], c["orange"]][i % 3]))
+        y += 165
+    _neon(name, 22, 3).save(paths["name"])
+
+    # 4. follow line + handle, in a pill
+    cta = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(cta)
+    tf, hf = _font("body", 50), _font("body", 42)
+    text = s["brand"]["end_card_text"]
+    tw = cd.textlength(text, font=tf)
+    py = 1000
+    cd.rounded_rectangle([(W - tw) / 2 - 44, py - 18, (W + tw) / 2 + 44, py + 82], radius=50,
+                         fill=_hex(c["pink"], 235))
+    cd.text(((W - tw) / 2, py), text, font=tf, fill=_hex(c["white"]))
+    hw = cd.textlength(s["brand"]["handle"], font=hf)
+    cd.text(((W - hw) / 2, py + 120), s["brand"]["handle"], font=hf, fill=_hex(c["white"]),
+            stroke_width=3, stroke_fill=_hex("#140A2E"))
+    cta.save(paths["cta"])
+    return paths

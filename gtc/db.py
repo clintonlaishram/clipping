@@ -185,6 +185,15 @@ class DB:
             f"SELECT * FROM clips WHERE status IN ({marks}) ORDER BY id", statuses
         ).fetchall()
 
+    def booked(self, now=None) -> list[sqlite3.Row]:
+        """Clips holding a future posting slot: 'scheduled', or already uploaded to
+        YouTube's own scheduler ('posted' with the slot still ahead) — IG/FB still to go."""
+        from datetime import datetime, timezone
+        now = now or datetime.now(timezone.utc)
+        return [r for r in self.clips_with_status("scheduled", "posted")
+                if r["scheduled_at"] and datetime.fromisoformat(r["scheduled_at"]) > now
+                or (r["status"] == "scheduled" and not r["scheduled_at"])]
+
     def status_counts(self) -> dict[str, int]:
         rows = self.conn.execute("SELECT status, COUNT(*) n FROM clips GROUP BY status")
         return {r["status"]: r["n"] for r in rows}

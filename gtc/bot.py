@@ -20,7 +20,7 @@ from telegram.ext import (
     Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters,
 )
 
-from . import DATA
+from . import DATA, dashboard
 from . import review as rv
 from .config import secrets, settings
 from .db import DB
@@ -69,6 +69,33 @@ async def on_command(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     except rv.ReviewError as e:
         reply = f"⚠️ {e}"
     await update.effective_message.reply_text(reply)
+
+
+async def on_gtc(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/gtc — short status + the dashboard link (opens on the Mac running the bot)."""
+    if not authorized(update):
+        return
+    d = await asyncio.to_thread(dashboard.snapshot)
+    c, b = d["counts"], d["bot"]
+    run = [f"• {k}: {v['what']} ({v['for']})" for k, v in b["jobs"].items()]
+    run += [f"• making clips: {p['streamer']} — {(p['title'] or '')[:50]} ({p['since']})" for p in d["processing"]]
+    pipe = [f"• #{x['id']} {x['heading']} — {st}" for st, xs in
+            (("rendering", d["pipeline"]["rerender"]), ("to Telegram", d["pipeline"]["ready"]),
+             ("in review", d["pipeline"]["in_review"])) for x in xs]
+    nxt = [f"• {day['date'][:3]} {sl['time']} {'🇮🇳' if sl['aud'] == 'india' else '🌍'} "
+           f"{'#%d %s' % (sl['clip']['id'], sl['clip']['heading']) if sl['clip'] else '— empty'}"
+           for day in d["days"] for sl in day["slots"] if not sl["past"]][:8]
+    text = (f"🎬 GTC — {d['now']}\n"
+            f"{'⏸ paused' if b['paused'] else '▶️ running'} · up {b['uptime']}"
+            f"{' · clip-making waits (a day is full)' if b['backlog_full'] else ''}\n\n"
+            f"⚙️ Now:\n" + ("\n".join(run) or "• idle") + "\n\n"
+            f"🛠 Pipeline:\n" + ("\n".join(pipe) or "• nothing in progress") + "\n\n"
+            f"📅 Next slots:\n" + "\n".join(nxt) + "\n\n"
+            f"To make: {d['need']['india']} 🇮🇳 + {d['need']['global']} 🌍 empty slots (3 days) · "
+            f"{d['src_counts'].get('new', 0)} streams queued · {c.get('scheduled', 0)} scheduled · "
+            f"{c.get('posted', 0)} posted\n\n"
+            f"📊 Dashboard (on the Mac): http://127.0.0.1:{dashboard.PORT}")
+    await update.effective_message.reply_text(text, disable_web_page_preview=True)
 
 
 async def on_whoami(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -174,7 +201,8 @@ def _rerender(db: DB, clip) -> dict | None:
             fix["prepared"] = 0            # redo transcript → captions → bleeps
         if "layout" in reasons or "title" in reasons:
             lay = json.loads(db.get_clip(clip["id"])["layout_json"] or "{}")
-            lay["type"] = "fit"            # plain full-frame layout
+            lay["type"] = "gameplay"       # plain full-screen gameplay (webcam blurred if known)
+            lay["captions"] = True
             fix["layout_json"] = json.dumps(lay)
         db.update_clip(clip["id"], **fix)
     else:
@@ -260,24 +288,64 @@ def _process_blocking():
     return process_next(DB())  # own connection: runs in a worker thread
 
 
+def making_hours() -> bool:
+    """True inside moments.make_hours (IST, may wrap midnight); no setting = always."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    win = settings()["moments"].get("make_hours")
+    if not win:
+        return True
+    t = datetime.now(ZoneInfo(settings()["schedule"]["timezone"])).strftime("%H:%M")
+    a, b = win
+    return a <= t < b if a < b else (t >= a or t < b)
+
+
 def backlog_full(db: DB) -> bool:
     """Saves CPU/GPU: no new clips while a day's worth (one per posting slot) is already
     waiting for review or scheduled and not yet posted."""
     from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc)
-    horizon = now + timedelta(hours=24)     # only the next 24h count, so empty slots get filled
+    horizon, need = fill_horizon(now)       # normally the next 24h, so empty slots get filled
     waiting = db.conn.execute(
         "SELECT COUNT(*) FROM clips WHERE status IN ('rerender','ready','in_review')").fetchone()[0]
-    waiting += sum(1 for r in db.clips_with_status("scheduled")       # not yet posted
+    waiting += sum(1 for r in db.booked()                             # slot still ahead
                    if not r["scheduled_at"] or now < datetime.fromisoformat(r["scheduled_at"]) <= horizon)
-    return waiting >= len(settings()["schedule"]["slots"])
+    return waiting >= need
+
+
+def fill_horizon(now):
+    """(horizon, clips needed). Default: the next 24 h → one clip per slot. With
+    moments.fill_until (a date, IST) set, clip-making keeps going until every slot up to the
+    end of that day has a clip."""
+    from datetime import date, datetime, time, timedelta
+    from zoneinfo import ZoneInfo
+    s = settings()
+    slots = s["schedule"]["slots"]
+    horizon, need = now + timedelta(hours=24), len(slots)
+    until = s["moments"].get("fill_until")
+    if not until:
+        return horizon, need
+    tz = ZoneInfo(s["schedule"]["timezone"])
+    last = until if isinstance(until, date) else date.fromisoformat(str(until))
+    end = datetime.combine(last, time(23, 59), tz)
+    if end <= horizon:
+        return horizon, need
+    day, n = now.astimezone(tz).date(), 0
+    while day <= last:
+        for hm in slots:
+            h, m = (int(v) for v in hm.split(":"))
+            if now < datetime.combine(day, time(h, m), tz) <= end:
+                n += 1
+        day += timedelta(days=1)
+    return end, max(n, need)
 
 
 async def process_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     db: DB = ctx.bot_data["db"]
-    if rv.is_paused(db) or ctx.bot_data.get("processing") or backlog_full(db):
+    if rv.is_paused(db) or ctx.bot_data.get("processing") or backlog_full(db) or not making_hours():
         return
     ctx.bot_data["processing"] = True
+    dashboard.mark("moment finder", "finding the best moments in the next stream")
     try:
         result = await asyncio.to_thread(_process_blocking)
     except Exception as e:  # keep the bot alive; the source is retried later
@@ -288,6 +356,7 @@ async def process_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     finally:
         ctx.bot_data["processing"] = False
+        dashboard.mark("moment finder", None)
     if result:
         row, ids = result
         log.info("processed source %s (%s): %d clips", row["id"], row["streamer"], len(ids))
@@ -304,11 +373,23 @@ def _mission_scan_blocking():
 def _mission_build_blocking(force_kind: str | None = None):
     """Tops up today's mission clips (1 comparison + 2 singles by default) — at most
     one new clip per kind per run. force_kind builds one of that kind now."""
+    from datetime import date
     from .mission import KINDS, active, build, built_today, daily_target
     db = DB()
     made = []
-    for mission in active():
+    # Cap across ALL missions (e.g. 1 comparison a day in total): the missions take turns
+    # day by day — Mandy today, Vicki tomorrow — and the next one steps in if today's can't build.
+    cap = settings().get("mission_limits", {})
+    missions = active()
+    if missions:
+        k = date.today().toordinal() % len(missions)
+        missions = missions[k:] + missions[:k]
+    for mission in missions:
         for kind in KINDS:
+            limit = cap.get(f"{kind}_per_day")
+            if force_kind is None and limit is not None and \
+                    sum(built_today(db, m, kind) for m in active()) >= int(limit):
+                continue
             if force_kind == kind or (force_kind is None and
                                       built_today(db, mission, kind) < daily_target(mission, kind)):
                 cid = build(db, mission, kind=kind)
@@ -320,9 +401,10 @@ def _mission_build_blocking(force_kind: str | None = None):
 async def mission_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     """Searches one stream for the mission scene, then tops up today's comparisons."""
     db: DB = ctx.bot_data["db"]
-    if rv.is_paused(db) or ctx.bot_data.get("mission_busy"):
+    if rv.is_paused(db) or ctx.bot_data.get("mission_busy") or not making_hours():
         return
     ctx.bot_data["mission_busy"] = True
+    dashboard.mark("mission research", "searching streams for story scenes / building mission clips")
     chat_id = secrets().review_chat_id
     try:
         found = [] if backlog_full(db) else await asyncio.to_thread(_mission_scan_blocking)
@@ -334,6 +416,7 @@ async def mission_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     finally:
         ctx.bot_data["mission_busy"] = False
+        dashboard.mark("mission research", None)
     for m in found:
         log.info(m)
         if chat_id:
@@ -493,6 +576,24 @@ async def monitor_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             await ctx.bot.send_message(chat_id, m, disable_web_page_preview=True)
 
 
+async def views_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    from . import views, youtube
+    if not youtube.connected():
+        return
+    try:
+        await asyncio.to_thread(lambda: views.snapshot(DB()))
+    except Exception:
+        log.exception("view snapshot failed")
+
+
+async def on_views(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/views — average views per slot / audience / streamer at the same age."""
+    if not authorized(update):
+        return
+    from . import views
+    await update.effective_message.reply_text(await asyncio.to_thread(lambda: views.report(DB())))
+
+
 async def on_delete(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not authorized(update):
         return
@@ -524,10 +625,12 @@ def run() -> None:
            .read_timeout(60).write_timeout(120).media_write_timeout(300).build())
     app.bot_data["db"] = DB()
     app.add_handler(CommandHandler("whoami", on_whoami))
+    app.add_handler(CommandHandler("gtc", on_gtc))
     app.add_handler(CommandHandler("scan", on_scan))
     app.add_handler(CommandHandler("delete", on_delete))
     app.add_handler(CommandHandler("mandy", on_mandy))
     app.add_handler(CommandHandler("claude", on_claude))
+    app.add_handler(CommandHandler("views", on_views))
     app.add_handler(MessageHandler(filters.REPLY & filters.TEXT & ~filters.COMMAND, on_reply))
     app.add_handler(CommandHandler(COMMANDS, on_command))
     app.add_handler(CallbackQueryHandler(on_button))
@@ -541,11 +644,14 @@ def run() -> None:
                                 job_kwargs={"max_instances": 1, "coalesce": True})
     app.job_queue.run_repeating(monitor_job, interval=post_cfg.get("monitor_hours", 6) * 3600, first=600,
                                 job_kwargs={"max_instances": 1, "coalesce": True})
+    app.job_queue.run_repeating(views_job, interval=30 * 60, first=120,
+                                job_kwargs={"max_instances": 1, "coalesce": True})
     if settings()["moments"].get("backend") == "subscription" or sec.anthropic_api_key:
         app.job_queue.run_repeating(process_job, interval=settings()["moments"]["process_minutes"] * 60,
                                     first=300, job_kwargs={"max_instances": 1, "coalesce": True})
     else:
         log.warning("API backend selected but ANTHROPIC_API_KEY not set — moment finder is off.")
+    dashboard.start()
     log.info("GrandTheftClipper bot running. Ctrl+C to stop.")
     async def on_error(update, ctx):
         log.error("telegram handler error: %s", ctx.error, exc_info=ctx.error)

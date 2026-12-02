@@ -88,6 +88,22 @@ def hype_curve(loud_db: np.ndarray, chat: np.ndarray | None = None) -> np.ndarra
     return _smooth(z, 5)
 
 
+def chat_peaks(chat: np.ndarray | None, n: int = 4, min_z: float = 4.0,
+               min_gap: int = 90) -> list[int]:
+    """Seconds where chat explodes (unshifted). Chat reacts 5–20 s after the thing that
+    caused it, so callers look BEFORE each peak for the moment itself."""
+    if chat is None or len(chat) < 30 or chat.sum() <= 20:
+        return []
+    z = _baseline_z(_smooth(chat, 5))
+    out: list[int] = []
+    for t in np.argsort(z)[::-1]:
+        if len(out) >= n or z[t] < min_z:
+            break
+        if all(abs(int(t) - c) >= min_gap for c in out):
+            out.append(int(t))
+    return sorted(out)
+
+
 def pick_windows(curve: np.ndarray, n: int, before: int = 40, after: int = 25,
                  min_gap: int = 90, min_score: float = 3.0, min_count: int = 0,
                  floor: float = 1.0) -> list[tuple[int, int, float]]:

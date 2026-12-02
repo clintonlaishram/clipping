@@ -44,7 +44,7 @@ def ok_uploaders(calls):
 
 def test_texts_per_platform(db):
     t = publisher.texts(db.get_clip(1))
-    assert t["yt"]["title"] == "KAI LOST IT 💀 | Kai Cenat GTA 6 #Shorts"
+    assert t["yt"]["title"] == "KAI LOST IT 💀 | Kai Cenat GTA 6 #Shorts #GTA6"
     assert "Credit: Kai Cenat" in t["yt"]["description"] and "twitch.tv" in t["yt"]["description"]
     assert t["yt"]["tags"][:2] == ["#GTA6", "#KaiCenat"]
     assert "Credit: Kai Cenat" in t["ig"]["caption"] and "twitch.tv" not in t["ig"]["caption"]
@@ -82,6 +82,22 @@ def test_failures_retry_then_give_up(db):
     ig = [p for p in db.posts_for(1) if p["platform"] == "ig"][0]
     assert ig["status"] == "failed" and ig["attempts"] == 3 and "9004" in ig["error"]
     assert db.get_clip(1)["status"] == "posted"                  # yt + fb still went out
+
+
+def test_no_internet_never_gives_up(db):
+    calls = []
+    up = ok_uploaders(calls)
+
+    def offline_yt(*a, **k):
+        raise ConnectionError("HTTPSConnectionPool(host='oauth2.googleapis.com', port=443): "
+                              "Max retries exceeded with url: /token (Caused by NameResolutionError)")
+    up["yt"] = offline_yt
+    t = datetime.now(UTC)
+    for i in range(5):
+        publisher.run_due(db, up, at=t + timedelta(hours=i + 1))
+    yt = [p for p in db.posts_for(1) if p["platform"] == "yt"][0]
+    assert yt["status"] == "retry" and yt["attempts"] == 0
+    assert db.get_clip(1)["status"] == "scheduled"
 
 
 def test_unconnected_platform_waits_and_warns_once(db, monkeypatch):
@@ -217,3 +233,70 @@ def test_expired_youtube_login_disconnects(tmp_path, monkeypatch):
         youtube._service()
     assert not token.exists()
     assert not youtube.connected()
+
+
+class FakePlaylistsYT:
+    """playlists().list/insert + playlistItems().insert, recorded."""
+    def __init__(self, existing=None):
+        self.lists = list(existing or [])
+        self.made, self.added = [], []
+
+    def playlists(self):
+        yt = self
+
+        class P:
+            def list(self, **kw):
+                return type("R", (), {"execute": lambda s: {"items": yt.lists}})()
+
+            def list_next(self, req, resp):
+                return None
+
+            def insert(self, part, body):
+                pid = f"PL{len(yt.made) + 1}"
+                yt.made.append(body["snippet"]["title"])
+                yt.lists.append({"id": pid, "snippet": {"title": body["snippet"]["title"]}})
+                return type("R", (), {"execute": lambda s: {"id": pid}})()
+        return P()
+
+    def playlistItems(self):
+        yt = self
+
+        class I:
+            def insert(self, part, body):
+                s = body["snippet"]
+                yt.added.append((s["playlistId"], s["resourceId"]["videoId"]))
+                return type("R", (), {"execute": lambda s: {}})()
+        return I()
+
+
+def test_single_clip_goes_to_streamer_playlist(db):
+    fake = FakePlaylistsYT(existing=[{"id": "PLkai", "snippet": {"title": "Kai Cenat GTA 6 Funniest Moments"}}])
+    done = publisher.add_to_playlists(db, db.get_clip(1), "VID1", service=fake)
+    assert done == ["Kai Cenat GTA 6 Funniest Moments"]
+    assert fake.made == [] and fake.added == [("PLkai", "VID1")]
+    publisher.add_to_playlists(db, db.get_clip(1), "VID2", service=fake)   # id remembered
+    assert fake.added[-1] == ("PLkai", "VID2")
+
+
+def test_compare_clip_goes_to_mission_and_each_streamer(db):
+    db.update_clip(1, moment_json=json.dumps({"type": "compare", "mission": "mandy", "segments": [
+        {"streamer": "IShowSpeed"}, {"streamer": "Kai Cenat"}, {"streamer": "IShowSpeed"}]}))
+    fake = FakePlaylistsYT()
+    done = publisher.add_to_playlists(db, db.get_clip(1), "VID9", service=fake)
+    assert done == ["GTA 6 Mandy — Every Streamer's Reaction",
+                    "IShowSpeed GTA 6 Funniest Moments", "Kai Cenat GTA 6 Funniest Moments"]
+    assert len(fake.made) == 3 and [v for _, v in fake.added] == ["VID9"] * 3
+
+
+def test_ig_picks_max_spaced_compare_first():
+    def clip(i, ist_hhmm, kind="single", hook=5):
+        h, m = map(int, ist_hhmm.split(":"))
+        utc = datetime(2026, 12, 1, h, m, tzinfo=timezone(timedelta(hours=5, minutes=30))).astimezone(timezone.utc)
+        return {"id": i, "scheduled_at": utc.isoformat(),
+                "moment_json": json.dumps({"type": kind, "hook_score": hook})}
+    clips = [clip(1, "01:30", hook=9), clip(2, "04:30", "compare"), clip(3, "06:30", hook=8),
+             clip(4, "13:00", "compare"), clip(5, "19:30", hook=2), clip(6, "23:30", hook=7)]
+    picks = publisher.ig_picks(clips, max_per_day=3, min_gap_h=4)
+    # both comparisons first (04:30, 13:00), then the best hook ≥4 h from them: 23:30 (01:30 is 3 h off)
+    assert picks == {2, 4, 6}
+    assert publisher.ig_picks(clips, max_per_day=1, min_gap_h=4) == {2}

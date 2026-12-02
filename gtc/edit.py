@@ -29,7 +29,8 @@ def prepare(db: DB, clip) -> None:
         end = probe(src)["duration"]
     end = min(end, start + settings()["video"]["max_seconds"])
 
-    lay = layout.decide(src, start, end)
+    moment = json.loads(clip["moment_json"] or "{}") if clip["moment_json"] else {}
+    lay = choose_layout(src, start, end, moment.get("style"))
 
     words = json.loads(clip["transcript_json"]) if clip["transcript_json"] else None
     lang = clip["lang"]
@@ -50,6 +51,41 @@ def prepare(db: DB, clip) -> None:
                                    f"bleeps={len(bleeps)} punch={punch}")
 
 
+def _webcam(src, start: float, end: float) -> dict | None:
+    try:
+        return layout.find_webcam(src, start, end)
+    except Exception as e:                      # noqa: BLE001 — no webcam box: treat as none
+        log.warning("webcam finder failed (%s)", e)
+        return None
+
+
+def choose_layout(src, start: float, end: float, style: str | None) -> dict:
+    """Picks the layout from what the moment is about (never the letterboxed "fit"):
+    - gameplay moment (NPC chaos, tips, easter eggs…): full-screen gameplay, plus the streamer
+      in a small webcam bubble when there is a webcam ("bubble"), else plain "gameplay"
+    - reaction moment (the face / words are the joke): "split" (gameplay + big facecam), "crop"
+      for camera streams, and full-screen gameplay with captions when no webcam is found."""
+    if style == "gameplay":
+        cam = _webcam(src, start, end)
+        if cam and cam.get("type") == "split":
+            return {**cam, "type": "bubble"}
+        return {**(cam or {}), "type": "gameplay"}
+    lay = layout.decide(src, start, end)
+    if lay["type"] == "fit":
+        cam = _webcam(src, start, end)          # small / side-on webcams the face finder misses
+        lay = cam if cam else {**lay, "type": "gameplay", "captions": True}
+    return lay
+
+
+def title_style_for(clip_id: int, lay: dict) -> str:
+    """Rotates the top-title design so the feed doesn't look the same every time:
+    gameplay memes rotate label / plain / outline (what the big GTA 6 meme pages use),
+    reaction clips are mostly the branded box."""
+    if lay.get("type") in ("gameplay", "bubble"):
+        return ("label", "plain", "outline")[clip_id % 3]
+    return ("box", "label", "box", "outline")[clip_id % 4]
+
+
 def render(db: DB, clip_id: int) -> Path:
     clip = db.get_clip(clip_id)
     if clip["format"] == "compare":                     # 🎭 multi-creator reaction comparison
@@ -60,12 +96,16 @@ def render(db: DB, clip_id: int) -> Path:
         clip = db.get_clip(clip_id)
     out = DATA / "renders" / f"case_{clip_id}" / "final.mp4"
     use_captions = db.get("captions", "on") != "off"
+    lay = json.loads(clip["layout_json"] or "{}")
+    if lay.get("type") in ("gameplay", "bubble") and not lay.get("captions"):
+        use_captions = False                            # meme style: the heading is the text
     render_branded(
         clip["raw_path"], out, heading=clip["heading"] or "", case_no=clip_id,
         spice=clip["spice"] or 3, bleeps=json.loads(clip["bleeps_json"] or "[]"),
         bleep_style=db.get("bleep_style"), start=clip["raw_start"], end=clip["raw_end"],
-        layout=json.loads(clip["layout_json"] or "{}"),
+        layout=lay,
         captions=json.loads(clip["captions_json"]) if use_captions and clip["captions_json"] else None,
         caption_level=db.get("bleep_level"), punch_at=clip["punch_at"],
+        title_style=title_style_for(clip_id, lay),
     )
     return out

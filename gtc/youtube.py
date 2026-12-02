@@ -67,7 +67,8 @@ def _service():
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
 
 
-def upload(video: Path, title: str, description: str, tags: list[str], service=None) -> dict:
+def upload(video: Path, title: str, description: str, tags: list[str], service=None,
+           publish_at: str | None = None) -> dict:
     """Uploads a Short. Returns {"id", "url", "privacy"}. YouTube keeps uploads
     from unverified API projects private until Google's audit passes."""
     from googleapiclient.errors import HttpError
@@ -80,6 +81,8 @@ def upload(video: Path, title: str, description: str, tags: list[str], service=N
         "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False,
                    "containsSyntheticMedia": False},
     }
+    if publish_at:      # YouTube's own scheduler: uploaded now as private, goes public at publish_at
+        body["status"].update(privacyStatus="private", publishAt=publish_at)
     media = MediaFileUpload(str(video), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
     try:
         req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
@@ -91,7 +94,7 @@ def upload(video: Path, title: str, description: str, tags: list[str], service=N
                            f"{getattr(e, 'reason', e)}"[:300])
     vid = resp["id"]
     return {"id": vid, "url": f"https://youtube.com/shorts/{vid}",
-            "privacy": resp.get("status", {}).get("privacyStatus", privacy)}
+            "privacy": "scheduled" if publish_at else resp.get("status", {}).get("privacyStatus", privacy)}
 
 
 def status(ids: list[str], service=None) -> dict[str, dict]:
@@ -132,3 +135,24 @@ def set_thumbnail(video_id: str, image: Path, service=None) -> None:
             videoId=video_id, media_body=MediaFileUpload(str(image), mimetype="image/jpeg")).execute()
     except HttpError as e:
         raise YouTubeError(f"thumbnail upload failed: {getattr(e, 'reason', e)}"[:300])
+
+
+def ensure_playlist(title: str, description: str = "", service=None) -> str:
+    """Id of the channel's public playlist called `title` (made if missing)."""
+    yt = service or _service()
+    req = yt.playlists().list(part="snippet", mine=True, maxResults=50)
+    while req is not None:
+        resp = req.execute()
+        for it in resp.get("items", []):
+            if it["snippet"]["title"].strip().lower() == title.strip().lower():
+                return it["id"]
+        req = yt.playlists().list_next(req, resp)
+    made = yt.playlists().insert(part="snippet,status", body={
+        "snippet": {"title": title[:150], "description": description[:5000]},
+        "status": {"privacyStatus": "public"}}).execute()
+    return made["id"]
+
+
+def add_to_playlist(playlist_id: str, video_id: str, service=None) -> None:
+    (service or _service()).playlistItems().insert(part="snippet", body={"snippet": {
+        "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}}).execute()

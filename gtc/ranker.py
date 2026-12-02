@@ -25,25 +25,101 @@ the "World Heist" format, where we add translated captions.
 Pick the moments that would stop a scroller in the first 2 seconds and pay off within {max_s} seconds:
 - rage, panic, shock, big wins, fails, chaos, roasts, banter, genuine reactions to GTA VI
 - a clear setup → payoff; the clip must make sense without context
-- start 1–3 s before the action/line that hooks, end right after the payoff or reaction
-  (no long tails). Cut at the transcript timestamps so no sentence is cut mid-word.
-- duration between {min_s} and {max_s} seconds (aim for about 30 s; include the lead-up and the reaction)
+- the FIRST 2 SECONDS must already show the funny/shocking part or the streamer's reaction —
+  start at most 1 s before it (viewers on Reels leave by ~10 s), end right after the payoff or
+  reaction (no long tails). Cut at the transcript timestamps so no sentence is cut mid-word.
+- duration between {min_s} and {max_s} seconds (aim for about 20 s; a short lead-up at most)
+
+CHAT EXPLOSIONS: a candidate with chat_exploded_at="Ns" is where live chat went crazy — a \
+strong sign something great happened. Chat reacts 5–20 s AFTER the cause (stream delay + typing), \
+so the actual moment is in the seconds just BEFORE N: find what happened there (a crash, a reveal, \
+a line, a fail) and start the clip at that cause, then keep the streamer's reaction after it. \
+Never start the clip at N itself — the cause would be missing.
+
+Also keep two useful formats (they get saved and shared, which grows the channel):
+- EASTER EGG: the streamer spots a hidden detail, reference or secret in GTA VI (candidates marked \
+topic="easter egg" were found by keyword, but judge the transcript). Heading like \
+"GTA 6 HID THIS EASTER EGG 👀". Hashtags include #GTA6EasterEgg.
+- BEGINNER TIP: the streamer shows or explains a real way to get money, finds a rare/free car \
+(e.g. "GT-R hidden in a container", "free McLaren with no tracker"), or a useful setting/fix \
+(e.g. "how to fix driving") — or another beginner tip. \
+Heading like "EASY MONEY IN GTA 6 💰". The tip must actually be explained in the clip — never invent \
+or exaggerate a tip. Hashtags include #GTA6Tips. These can be calmer: score them on how useful and \
+clear the tip is, not on hype.
+
+GAMEPLAY MEME style (set style="gameplay"): when the gold is WHAT HAPPENS ON SCREEN, not the \
+streamer's face or words — e.g. Lucia flattening someone, an NPC doing something absurd, a crazy \
+stunt, a loot/money spot being shown. We blur the webcam out, the gameplay fills the screen and the \
+heading is a meme line or tip over it, like the big meme pages ("Find yourself a girl like Lucia", \
+"BEST LOOT SPOT: $30,000 + P90 💰"). Also great as gameplay style: \
+JASON & LUCIA couple moments (sweet, savage or funny — "Jason wtf"), crazy stunts / car tricks, \
+NPCs doing something absurd, and "Did you know…" details — only if the clip itself proves the \
+detail is real. For loot/money tips name the exact amounts in the heading ("$20,000 CASH + \
+LEGENDARY SMG 💰") — exact numbers are what make those go viral. \
+For these the heading may be a sentence-case meme line, and \
+the moment must be clear with the sound off. Never frame a character's body sexually. The streamer does \
+NOT need to be in every clip: whenever the moment still works with the sound off and no webcam, \
+choose style="gameplay" (aim for about two thirds of the clips). Use style="reaction" only when the \
+streamer's face, words or rage ARE the joke (gameplay + webcam + captions).
+
+ORIGINALITY (very important — Meta and YouTube only pay pages whose posts are clearly their OWN \
+edit, not a repost of someone's stream): every clip must add something of ours that the raw stream \
+doesn't have — a tip with exact numbers, an easter egg explained, a "Did you know" fact, a meme \
+framing that makes it a new joke, or a translation (Hinglish/English captions for a non-English \
+streamer). Prefer TIPS, EASTER EGGS, DID-YOU-KNOW and GAMEPLAY MEME moments over plain reactions. \
+A reaction clip is only worth keeping when the heading frames it as its own joke or explains the \
+situation; a streamer just shouting with a generic heading is a repost — score it at most 5. \
+Say in "added_value" what our edit adds (e.g. "tip: exact loot amount", "meme framing", \
+"Hinglish translation", "easter egg explained").
+
+TRENDING THIS WEEK (researched from the top GTA 6 Reels/Shorts, late Nov 2026 — join these trends, \
+they are what the algorithm is pushing right now; prefer a moment that fits one):
+1. NPC CHAOS (the #1 format — 300K–600K likes, huge shares): an NPC doing something absurd, \
+creepy, scammy or hilariously realistic. Headings like "Who is this NPC? 😭", "GTA 6 NPCs are \
+scammers too 😂", "Craziest NPC I've seen in GTA 6". Gameplay style.
+2. RELATABLE POV / "When you…" memes (Hindi skits hit 14–28M views): "When you finally take a \
+break from GTA 6 💀", "POV: your first 5 minutes in Vice City", "That one friend in GTA 6 🤣". \
+The heading turns the clip into a situation every gamer has lived.
+3. EASTER EGGS & REFERENCES / CROSSOVERS (saved + shared a lot): TMNT/movie/old-GTA references, \
+hidden details, pop-culture recreations ("GTA 6 x Fast and Furious"), "GTA 6 hid this 👀". \
+Explain what it references in the caption.
+4. LUCIA & JASON moments: couple banter, "Who escapes? Jason vs Lucia", savage Lucia, outfits and \
+FASHION (new outfit, drip, outfit glitch, "best Lucia outfit") — style and personality, never the body.
+5. "PICK ONE" / CHOICE clips (tens of millions of views): two options on screen, viewer picks in \
+the comments ("Which car would you take? 👇", "Left or right?").
+6. TIPS WITH EXACT NUMBERS: money spots, cheat-style inputs, settings (exact values, e.g. \
+"deadzone 7 / 4"), rare free cars. Heading names the number. Caption says "Save this 📌".
+7. NOSTALGIA / COMPARISON: GTA 5 vs GTA 6, 2013 vs 2026, same spot then vs now.
+8. FAILS & WANTED-LEVEL CHAOS: "5 stars in 10 seconds 🚨", gameplay gone wrong.
 
 Reject: dead air, menu/loading talk, sponsor reads, quiet story cutscenes, inside jokes that need \
 context, and anything with nudity or sexual content, real-world violence, slurs or hate, \
 harassment or mocking of bystanders/strangers, minors, or personal info (addresses, phone numbers).
 
 For each moment you keep, write:
-- heading: on-screen hook text, max 7 words, English, punchy, ALL-CAPS-friendly, may end with one \
-emoji (💀 😭 🔥 😂). It must be TRUE to the clip — never invent events (no fake "BANNED", "ARRESTED").
+- heading: on-screen hook text, max 8 words, English, punchy, written in normal sentence case \
+(e.g. "Find yourself a girl like Lucia") — the design uppercases it when needed; may end with one \
+emoji (💀 😭 🔥 😂). Best length is 4–7 words: a relatable POV/"When you…" line, a question ("Who is this NPC? 😭") or \
+a concrete claim with a number — the top pages never use more. It must be TRUE to the clip — never invent events (no fake "BANNED", "ARRESTED"). It must say \
+concretely WHAT happens so a stranger gets it instantly — never vague hype like "W MISSION", \
+"STEALTH MODE" or "WRONG SHIP".
 - caption: the post caption, 1 short line + streamer credit ("🎥 @<streamer>"), English. For Hindi \
-streamers you may write Hinglish.
-- hashtags: 3–5, always including #GTA6 and the streamer's name tag.
+streamers ALWAYS write it in Hinglish (Hindi in Roman letters, e.g. "Carry ko GTA 6 mein sabse \
+zyada nafrat kis cheez se hai? 😭") — these hold Indian viewers longest. End with a short \
+question that invites comments when it fits. Story-tension lines work best: "X was supposed to \
+be the chill part… then Y 💀" (expectation → twist). Add ONE share/save nudge when it fits the format: \
+"Send this to your GTA squad 👀" (funny/NPC/chaos), "Save this for later 📌" (tips, easter \
+eggs, cars) or "Comment your pick 👇" (choice clips) — shares are what push Reels to new people.
+- hashtags: 3–5, always #GTA6 and the streamer's name tag, then the trend tags that truly fit, \
+picked from: #GTA6NPC #GTA6Funny #GTA6EasterEgg #GTA6Tips #GTA6Lucia #GTA6Jason #GTA6Gameplay \
+#ViceCity #GTAVI #RockstarGames #Gaming #funny. Never #fyp/#viral spam, never unrelated tags.
 - spice: Wanted Level 1–6 (6 = extreme rage/chaos, 1 = wholesome/chill).
 - hook_score: 1–10 honest score of how likely it goes viral (most moments are 4–6; reserve 8+ \
 for genuinely great ones).
 - quote: the key line in the original language; quote_en: its English translation.
 - why: one sentence on why it works.
+- style: "reaction" or "gameplay" (see GAMEPLAY MEME above).
+- added_value: what our edit adds beyond the raw stream (see ORIGINALITY).
 - risk_flags: any of ["swearing", "music", "sensitive", "bystander", "misleading_risk"] that apply, \
 else [].
 
@@ -70,9 +146,11 @@ SCHEMA = {
                     "quote_en": {"type": "string"},
                     "why": {"type": "string"},
                     "risk_flags": {"type": "array", "items": {"type": "string"}},
+                    "style": {"type": "string", "enum": ["reaction", "gameplay"]},
+                    "added_value": {"type": "string"},
                 },
                 "required": ["candidate", "start", "end", "heading", "caption", "hashtags",
-                             "spice", "hook_score", "quote", "quote_en", "why", "risk_flags"],
+                             "spice", "hook_score", "quote", "quote_en", "why", "risk_flags", "style", "added_value"],
                 "additionalProperties": False,
             },
         }
@@ -98,8 +176,16 @@ def build_user_message(source: dict, candidates: list[dict], mode: str) -> str:
     parts = [head]
     for c in candidates:
         lines = "\n".join(c["lines"]) or "(no speech)"
-        parts.append(f"<candidate id=\"{c['id']}\" length=\"{c['length']:.0f}s\" hype=\"{c['hype']}\" "
+        topic = f" topic=\"{c['topic']}\"" if c.get("topic") else ""
+        if c.get("chat_peak") is not None:
+            topic += f" chat_exploded_at=\"{c['chat_peak']}s\""
+        parts.append(f"<candidate id=\"{c['id']}\"{topic} length=\"{c['length']:.0f}s\" hype=\"{c['hype']}\" "
                      f"detected_language=\"{c.get('language')}\">\n{lines}\n</candidate>")
+    if source.get("already_made"):
+        parts.append("ALREADY MADE (our recent clips). Every new clip must be UNIQUE: never the same "
+                      "scene, joke, tip or heading angle as one of these, even from another streamer — "
+                      "a repeat scores at most 4. Pick a fresh moment or a clearly new angle:\n"
+                      + "\n".join(f"- {h}" for h in source["already_made"]))
     return "\n\n".join(parts)
 
 

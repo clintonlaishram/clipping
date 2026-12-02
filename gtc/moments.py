@@ -37,10 +37,38 @@ def clips_today(db: DB) -> int:
     ).fetchone()[0]
 
 
+def recent_moments(db: DB, n: int = 60) -> list[str]:
+    """Headings (+ why) of the last n kept clips, so the ranker never makes the same joke twice."""
+    rows = db.conn.execute(
+        "SELECT heading, moment_json FROM clips WHERE status NOT IN ('rejected','dropped') "
+        "AND heading IS NOT NULL ORDER BY id DESC LIMIT ?", (n,)).fetchall()
+    out = []
+    for r in rows:
+        why = ""
+        try:
+            why = (json.loads(r["moment_json"] or "{}") or {}).get("why") or ""
+        except (ValueError, TypeError):
+            pass
+        out.append(f"{r['heading']}" + (f" — {why}" if why else ""))
+    return out
+
+
+def is_repeat(heading: str, recent: list[str], ratio: float = 0.72) -> bool:
+    """Same joke as a recent clip: near-identical heading (case/emoji-insensitive)."""
+    import difflib
+    import re
+    norm = lambda t: re.sub(r"[^a-z0-9 ]", "", t.split(" — ")[0].lower()).strip()
+    h = norm(heading)
+    return bool(h) and any(difflib.SequenceMatcher(None, h, norm(r)).ratio() >= ratio for r in recent)
+
+
 def next_source(db: DB):
+    from datetime import timedelta
+    wait = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat(timespec="seconds")
     return db.conn.execute(
         "SELECT * FROM sources WHERE status = 'new' AND COALESCE(attempts, 0) < 3 "
-        "ORDER BY priority DESC, first_seen DESC LIMIT 1"
+        "AND NOT (COALESCE(error,'') LIKE 'not ready:%' AND COALESCE(updated_at,'') > ?) "
+        "ORDER BY priority DESC, first_seen DESC LIMIT 1", (wait,)
     ).fetchone()
 
 
@@ -76,6 +104,51 @@ def words_between(words: list[dict], start: float, end: float) -> list[dict]:
             for w in words if w["s"] >= start - 0.05 and w["e"] <= end + 0.3]
 
 
+
+# ---------- topic moments: easter eggs & beginner money tips --------------
+
+TOPIC_WORDS = {
+    "easter egg": ["easter egg", "easter eggs", "reference", "secret", "hidden", "did you see that",
+                   "look at this", "they put", "rockstar put", "callback"],
+    "money tip": ["money", "cash", "dollars", "rich", "make money", "free money", "money glitch",
+                  "pro tip", "tip", "trick", "how to get", "best way", "beginner",
+                  "paisa", "paise", "पैसा", "पैसे"],
+    "car find": ["found a", "inside the container", "free car", "free supercar", "no tracker",
+                 "where to find", "spawn", "supercar", "bugatti", "lambo", "mclaren"],
+}
+
+
+def topic_hits(words: list[tuple[float, str]], segs: list[list[float]], max_hits: int = 6,
+               gap: float = 90) -> list[tuple[float, str]]:
+    """[(second, topic)] where the stream talks about an easter egg or a money tip."""
+    text = [(t, w.lower()) for t, w in words]
+    hits = []
+    for i, (t, _) in enumerate(text):
+        if not any(a <= t <= b for a, b in segs):
+            continue
+        window = " ".join(w for _, w in text[i:i + 6])
+        for topic, keys in TOPIC_WORDS.items():
+            if any(window.startswith(k) or f" {k}" in f" {window[:len(k) + 20]}" for k in keys):
+                if not hits or t - hits[-1][0] > gap:
+                    hits.append((t, topic))
+                break
+    # strongest signals first: explicit "easter egg" / "money" before generic words
+    hits.sort(key=lambda h: 0 if h[1] == "easter egg" else 1)
+    return hits[:max_hits]
+
+
+def topic_windows(row, segs: list[list[float]]) -> list[tuple[float, str]]:
+    """Free (no GPU) — YouTube auto-captions searched for topic words."""
+    if row["platform"] != "youtube":
+        return []
+    try:
+        from .mission import caption_words
+        words = caption_words(row["url"], row["lang"] or "en")
+    except Exception as e:                      # noqa: BLE001 — topics are a bonus
+        log.info("topic captions failed: %s", e)
+        return []
+    return topic_hits(words or [], segs)
+
 # ---------- candidate building ----------------------------------------
 
 def vod_candidates(row, cfg) -> list[dict]:
@@ -86,6 +159,7 @@ def vod_candidates(row, cfg) -> list[dict]:
     if row["platform"] == "youtube":
         chat_path = download.download_chat(row["url"], f"src{row['id']}")
     windows = []   # (abs_start, abs_end, score, audio_path, rel_start)
+    spikes = []    # (abs_peak, seg_start, seg_end, audio_path, score) where chat exploded
     for k, (a, b) in enumerate(segs):
         audio = download.download_audio(row["url"], a, b, f"src{row['id']}_{k}")
         loud = signals.loudness_per_second(audio.path)
@@ -94,12 +168,36 @@ def vod_candidates(row, cfg) -> list[dict]:
         for s, e, score in signals.pick_windows(curve, cfg["candidates_per_source"],
                                                  min_count=cfg.get("min_candidates", 6)):
             windows.append((a + s, a + e, score, audio.path, s))
+        for p in signals.chat_peaks(chat):
+            spikes.append((a + p, a, b, audio.path, float(curve[p]) if p < len(curve) else 0.0))
     windows.sort(key=lambda w: w[2], reverse=True)
+    windows = [w + ("",) for w in windows[: cfg["candidates_per_source"]]]
+    # chat explosions: the cause is in the 5–30 s BEFORE chat goes crazy, so make sure a
+    # window covers that lead-up plus the reaction after it
+    for P, a, b, path, score in spikes:
+        if any(w[0] <= P - 25 and P + 5 <= w[1] for w in windows):
+            continue
+        s0, e0 = max(a, P - 45), min(b, P + 15)
+        if e0 - s0 >= 20:
+            windows.append((s0, e0, score, path, s0 - a, "chat spike"))
+    # extra windows where the streamer finds an easter egg or explains a money tip
+    paths = {k: download.download_audio(row["url"], a, b, f"src{row['id']}_{k}").path
+             for k, (a, b) in enumerate(segs)}
+    for t, topic in topic_windows(row, segs):
+        if any(w[0] - 10 <= t <= w[1] for w in windows):
+            continue
+        k = next(k for k, (a, b) in enumerate(segs) if a <= t <= b)
+        a, b = segs[k]
+        s0, e0 = max(a, t - 15), min(b, t + 35)
+        if e0 - s0 >= 20:
+            windows.append((s0, e0, 0.0, paths[k], s0 - a, topic))
     cands = []
-    for i, (abs_s, abs_e, score, path, rel) in enumerate(windows[: cfg["candidates_per_source"]]):
+    for i, (abs_s, abs_e, score, path, rel, topic) in enumerate(windows):
         tr = transcribe.transcribe(path, start=rel, end=rel + (abs_e - abs_s))
+        peak = next((P - abs_s for P, *_ in spikes if abs_s <= P <= abs_e), None)
         cands.append({"id": i, "abs_start": abs_s, "length": abs_e - abs_s, "hype": score,
-                      "language": tr["language"], "words": tr["words"],
+                      "chat_peak": None if peak is None else round(peak),
+                      "topic": topic, "language": tr["language"], "words": tr["words"],
                       "lines": transcribe.timed_lines(tr["words"])})
     return cands
 
@@ -137,15 +235,27 @@ def process_source(db: DB, row, rank_fn: Callable = ranker.rank) -> list[int]:
             raise SkipSource("no hype moments with speech")
 
         mode = db.get("mode", "normal")
-        moments = rank_fn(dict(row), cands, mode)
+        recent = recent_moments(db)
+        src = dict(row)
+        src["already_made"] = recent
+        moments = rank_fn(src, cands, mode)
         by_id = {c["id"]: c for c in cands}
         log.info("ranker scores: %s", [(m["candidate"], m["hook_score"], m["heading"]) for m in moments])
         keep = []
         # viewer-made clips are already crowd-validated → 1 point lower bar
-        bar = cfg["min_hook_score"] - (1 if row["kind"] == "clip" else 0)
+        base = cfg.get("min_hook_score_hi", cfg["min_hook_score"]) if row["lang"] == "hi" else cfg["min_hook_score"]
+        bar = base - (1 if row["kind"] == "clip" else 0)
         for m in moments:
             c = by_id.get(m["candidate"])
-            if not c or m["hook_score"] < bar:
+            if not c:
+                continue
+            # plain reactions are closest to a repost (Meta "unoriginal content"): they need 1 point
+            # more, except non-English streams, where our translated captions are the added value
+            extra = 1 if m.get("style") == "reaction" and (c.get("language") or row["lang"]) == "en" else 0
+            if m["hook_score"] < bar + extra:
+                continue
+            if is_repeat(m["heading"], recent + [k[0]["heading"] for k in keep]):
+                log.info("skip repeat: %s", m["heading"])
                 continue
             s = max(0.0, min(float(m["start"]), c["length"]))
             e = max(s, min(float(m["end"]), c["length"] + 2))
@@ -159,16 +269,19 @@ def process_source(db: DB, row, rank_fn: Callable = ranker.rank) -> list[int]:
             keep.append((m, c, s, e))
         keep = keep[: cfg["clips_per_source"]]
 
+        # download every kept moment first: if YouTube isn't ready yet, no half-made set of clips
+        room = max(0, cfg["max_clips_per_day"] - clips_today(db))
+        if len(keep) > room:
+            log.info("daily clip cap reached")
+            keep = keep[:room]
+        segs = [clip_seg or download.download_section(row["url"], c["abs_start"] + s, c["abs_start"] + e,
+                                                      f"src{row['id']}_m{i}")
+                for i, (m, c, s, e) in enumerate(keep)]
+
         new_ids = []
         for i, (m, c, s, e) in enumerate(keep):
-            if clips_today(db) >= cfg["max_clips_per_day"]:
-                log.info("daily clip cap reached")
-                break
             abs_s, abs_e = c["abs_start"] + s, c["abs_start"] + e
-            if clip_seg:
-                seg = clip_seg
-            else:
-                seg = download.download_section(row["url"], abs_s, abs_e, f"src{row['id']}_m{i}")
+            seg = segs[i]
             tags = " ".join(h if h.startswith("#") else f"#{h}" for h in m["hashtags"])
             lang = c.get("language") or row["lang"]
             cid = db.add_clip(
@@ -194,6 +307,13 @@ def process_source(db: DB, row, rank_fn: Callable = ranker.rank) -> list[int]:
         db.conn.commit()
         db.log(None, "processed", f"source {row['id']}: {len(cands)} candidates → {len(new_ids)} clips")
         return new_ids
+    except download.DownloadIncomplete as e:
+        # not the source's fault: retry in a few hours without using up an attempt
+        log.info("source %s not ready: %s", row["id"], e)
+        db.conn.execute("UPDATE sources SET status='new', error=?, attempts=MAX(0, COALESCE(attempts,1)-1), "
+                        "updated_at=? WHERE id=?", (str(e)[:300], now(), row["id"]))
+        db.conn.commit()
+        return []
     except SkipSource as e:
         db.conn.execute("UPDATE sources SET status='skipped', skip_reason=?, updated_at=? WHERE id=?",
                         (str(e), now(), row["id"]))

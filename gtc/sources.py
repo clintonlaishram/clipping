@@ -210,6 +210,44 @@ def _youtube_is_gta(db, vid: str, title: str | None, info) -> bool:
     return ok
 
 
+NO_SPEECH = re.compile(r"no ?comment|no ?talk|\bsilent\b|\bASMR\b"
+                       r"|funny moments|\bfails?\b|compilation|\btop \d+|\bwtf\b|encounters", re.I)  # + other clippers' edits
+
+
+def _scan_search(db, res, flat_list):
+    """Full GTA VI gameplay / walkthrough videos from ANY channel (YouTube search, this
+    week, sorted by relevance). Long, popular, with commentary — the moment finder needs
+    speech, and plain no-commentary footage is closest to a repost."""
+    from urllib.parse import quote_plus
+    cfg = settings()["sources"].get("search") or {}
+    for q in cfg.get("queries") or []:
+        url = f"https://www.youtube.com/results?search_query={quote_plus(q)}&sp=EgQIBBAB"  # this month, videos
+        try:
+            entries = flat_list(url, int(cfg.get("max_results", 20)))
+        except ytdlp.YtdlpError as e:
+            res.errors.append(f"search '{q}': {e}")
+            continue
+        for e in entries:
+            vid, title = e.get("id"), e.get("title") or ""
+            dur, views = float(e.get("duration") or 0), int(e.get("view_count") or 0)
+            if not vid or _get(db, "youtube", vid) or e.get("live_status") in ("is_live", "is_upcoming"):
+                continue
+            if not is_gta(title) or NO_SPEECH.search(title):
+                continue
+            if dur < cfg.get("min_minutes", 20) * 60 or views < cfg.get("min_views", 50000):
+                continue
+            channel = e.get("channel") or e.get("uploader") or "YouTube"
+            s = find_streamer(channel) or {"name": channel, "permission": "unknown"}
+            perm = permission(db, s)
+            if perm == "blocked":
+                continue
+            row = _insert(db, platform="youtube", item_id=vid, streamer=s["name"], lang=s.get("lang"),
+                          kind="vod", title=title, url=f"https://www.youtube.com/watch?v={vid}",
+                          duration=dur, views=views, segments_json=[[0.0, dur]], status="new",
+                          priority=priority(perm, "vod", None) - 5)   # watchlist first
+            res.new.append(row)
+
+
 def _twitch_live(login: str, info) -> bool:
     try:
         return bool(info(f"https://www.twitch.tv/{login}", timeout=60).get("is_live"))
@@ -320,6 +358,8 @@ def scan(db: DB, flat_list: Fetcher = ytdlp.flat_list, info: Fetcher = ytdlp.inf
                 msg = f"{s['name']} {label}: {e}"
                 log.warning(msg)
                 res.errors.append(msg)
+    if not only:
+        _scan_search(db, res, flat_list)
     db.set("last_scan", now())
     db.log(None, "scan", f"new={len(res.new)} ended={len(res.ended)} errors={len(res.errors)}")
     return res

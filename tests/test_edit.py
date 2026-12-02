@@ -99,6 +99,9 @@ def test_layout_fit_without_faces(tmp_path):
     {"type": "fit"},
     {"type": "split", "cam": [0, 400, 480, 320], "src": [1920, 1080]},
     {"type": "crop", "face_cx": 1500, "src": [1920, 1080]},
+    {"type": "gameplay", "cam": [0, 400, 480, 320], "src": [1920, 1080]},
+    {"type": "gameplay"},
+    {"type": "bubble", "cam": [1400, 600, 480, 320], "src": [1920, 1080]},
 ])
 def test_render_layouts_with_captions_and_punch(tmp_path, monkeypatch, lay):
     import gtc.render as r
@@ -111,6 +114,25 @@ def test_render_layouts_with_captions_and_punch(tmp_path, monkeypatch, lay):
     info = probe(out)
     assert (info["width"], info["height"]) == (1080, 1920)
     assert info["duration"] == pytest.approx(6.0, abs=0.15)
+
+
+CAM = {"type": "split", "cam": [1400, 600, 480, 320], "src": [1920, 1080], "face": None}
+
+
+@pytest.mark.parametrize("style,face,cam,want,caps", [
+    ("gameplay", None, CAM, "bubble", False),           # gameplay moment + webcam → face bubble
+    ("gameplay", None, None, "gameplay", False),        # gameplay moment, no webcam → full gameplay
+    ("reaction", "split", None, "split", False),        # reaction + facecam → split
+    ("reaction", None, CAM, "split", False),            # reaction, webcam only found by vision → split
+    ("reaction", None, None, "gameplay", True),         # reaction, no webcam → full gameplay + captions
+])
+def test_choose_layout_by_moment(monkeypatch, style, face, cam, want, caps):
+    from gtc import edit
+    monkeypatch.setattr(layout, "decide", lambda *a: dict(CAM) if face else {"type": "fit", "src": [1920, 1080]})
+    monkeypatch.setattr(layout, "find_webcam", lambda *a, **k: dict(cam) if cam else None)
+    lay = edit.choose_layout("x.mp4", 0, 10, style)
+    assert lay["type"] == want and lay["type"] != "fit"
+    assert bool(lay.get("captions")) is caps
 
 
 # ---------- review commands -------------------------------------------
