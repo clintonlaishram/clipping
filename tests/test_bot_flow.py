@@ -99,14 +99,24 @@ def test_paused_pipeline_sends_nothing(env):
     assert fb.videos == []
 
 
-def test_no_new_clips_while_a_days_worth_waits():
+def test_no_new_clips_while_a_days_worth_waits(monkeypatch):
+    import copy
     from gtc import bot
     from gtc.config import settings
     from gtc.db import DB
+    cfg = copy.deepcopy(settings())
+    cfg["moments"].pop("fill_until", None)          # the default "next 24 h" mode, whatever the live config says
+    monkeypatch.setattr(bot, "settings", lambda: cfg)
     db = DB(":memory:")
     n = len(settings()["schedule"]["slots"])
     for _ in range(n - 1):
         db.add_clip(status="in_review", streamer="X", heading="h")
+    assert not bot.backlog_full(db)
+    from datetime import datetime, timedelta, timezone
+    for _ in range(n + 3):                                   # planned layout videos have their own slots
+        db.add_clip(status="in_review", streamer="X", heading="h", format="layout")
+        db.add_clip(status="scheduled", streamer="X", heading="h", format="layout",
+                    scheduled_at=(datetime.now(timezone.utc) + timedelta(hours=2)).isoformat())
     assert not bot.backlog_full(db)
     db.add_clip(status="scheduled", streamer="X", heading="h", scheduled_at="2000-01-01T09:00:00+05:30")
     assert not bot.backlog_full(db)                          # already posted time → doesn't count

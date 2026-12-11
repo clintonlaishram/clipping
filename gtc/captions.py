@@ -215,8 +215,72 @@ def _strip(words: list[str], active: int, scale: float, level: str) -> Image.Ima
     return img
 
 
-def render_sequence(prepared: dict, duration: float, out_dir: Path, level: str = "medium") -> Path | None:
-    """Writes caption PNGs + concat list; returns the list path (or None if no captions)."""
+def _strip_box(words: list[str], active: int, scale: float, level: str) -> Image.Image:
+    """Guide-card subtitles: the chunk in white bold sentence case on a pink rounded box
+    (the box pops a little bigger when each new word comes in)."""
+    c = settings()["brand"]["colors"]
+    W = settings()["video"]["width"]
+    img = Image.new("RGBA", (W, STRIP_H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    text = " ".join(words)
+    size = 62
+    while size > 36 and d.textlength(text, font=_font(size)) > W - 200:
+        size -= 4
+    f = _font(int(size * scale))
+    tw = d.textlength(text, font=f)
+    px, py = int(26 * scale), int(14 * scale)
+    x0, y0 = (W - tw) / 2 - px, (STRIP_H - f.size) / 2 - py
+    d.rounded_rectangle((x0, y0, x0 + tw + 2 * px, y0 + f.size + 2 * py + 6), radius=int(16 * scale),
+                        fill=_hex(c["pink"], 240))
+    d.text(((W - tw) / 2, (STRIP_H - f.size) / 2), text, font=f, fill=_hex(c["white"]))
+    return img
+
+
+def _strip_word(words: list[str], active: int, scale: float, level: str) -> Image.Image:
+    """Fast-find key words: ONE big word, yellow or cyan (picked by the word, so neighbours vary),
+    heavy dark outline; it pops in slightly bigger."""
+    from .brand import _font as brand_font
+    c = settings()["brand"]["colors"]
+    W = settings()["video"]["width"]
+    img = Image.new("RGBA", (W, STRIP_H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    text = " ".join(words).upper()
+    size = 130
+    while size > 60 and d.textlength(text, font=brand_font("heading", size)) > W - 140:
+        size -= 6
+    f = brand_font("heading", int(size * scale))
+    tw = d.textlength(text, font=f)
+    color = _hex("#FFD23F") if sum(map(ord, text)) % 2 else _hex(c["cyan"])
+    d.text(((W - tw) / 2, (STRIP_H - f.size) / 2), text, font=f, fill=color, stroke_width=max(7, f.size // 12),
+           stroke_fill=(10, 6, 22, 255))
+    return img
+
+
+def _strip_plain(words: list[str], active: int, scale: float, level: str) -> Image.Image:
+    """Story-guide captions: 1-3 words, plain white bold caps with a heavy black outline, centred."""
+    from .brand import _font as brand_font
+    W = settings()["video"]["width"]
+    img = Image.new("RGBA", (W, STRIP_H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    text = " ".join(words).upper()
+    size = 92
+    while size > 56 and d.textlength(text, font=brand_font("heading", size)) > W - 160:
+        size -= 4
+    f = brand_font("heading", int(size * scale))
+    tw = d.textlength(text, font=f)
+    d.text(((W - tw) / 2, (STRIP_H - f.size) / 2), text, font=f, fill=(255, 255, 255, 255),
+           stroke_width=max(6, f.size // 13), stroke_fill=(0, 0, 0, 255))
+    return img
+
+
+STYLES = {"pop": None, "box": _strip_box, "word": _strip_word, "plain": _strip_plain}   # pop = the classic captions (_strip)
+
+
+def render_sequence(prepared: dict, duration: float, out_dir: Path, level: str = "medium",
+                    style: str = "pop") -> Path | None:
+    """Writes caption PNGs + concat list; returns the list path (or None if no captions).
+    style: "pop" (big caps, the spoken word in orange) or "box" (guide subtitles on a pink box)."""
+    strip = STYLES.get(style) or _strip
     chunks = prepared.get("chunks") or []
     if not chunks:
         return None
@@ -255,7 +319,7 @@ def render_sequence(prepared: dict, duration: float, out_dir: Path, level: str =
                 if dur <= 0.005:
                     continue
                 p = out_dir / f"cap_{n:04d}.png"
-                _strip(texts, wi, scale, level).save(p)
+                strip(texts, wi, scale, level).save(p)
                 entries.append((p, dur))
                 n += 1
         t = end

@@ -293,10 +293,118 @@ def test_ig_picks_max_spaced_compare_first():
         h, m = map(int, ist_hhmm.split(":"))
         utc = datetime(2026, 12, 1, h, m, tzinfo=timezone(timedelta(hours=5, minutes=30))).astimezone(timezone.utc)
         return {"id": i, "scheduled_at": utc.isoformat(),
-                "moment_json": json.dumps({"type": kind, "hook_score": hook})}
+                "moment_json": json.dumps({"type": kind, "hook_score": hook, "voiceover": "v",
+                                           "breakdown": "b", "commentary_rendered": True})}
     clips = [clip(1, "01:30", hook=9), clip(2, "04:30", "compare"), clip(3, "06:30", hook=8),
              clip(4, "13:00", "compare"), clip(5, "19:30", hook=2), clip(6, "23:30", hook=7)]
     picks = publisher.ig_picks(clips, max_per_day=3, min_gap_h=4)
     # both comparisons first (04:30, 13:00), then the best hook ≥4 h from them: 23:30 (01:30 is 3 h off)
     assert picks == {2, 4, 6}
     assert publisher.ig_picks(clips, max_per_day=1, min_gap_h=4) == {2}
+    # plain reposts (no narrator/breakdown of ours) never go to Instagram — it flags them as duplicates
+    plain = [dict(c, moment_json=json.dumps({"hook_score": 9})) for c in clips]
+    assert publisher.ig_picks(plain + clips[2:3], max_per_day=3, min_gap_h=4) == {3}
+
+
+def _no_fixed_times(monkeypatch):
+    from gtc import publisher
+    base = publisher.cfg()
+    monkeypatch.setattr(publisher, "cfg", lambda: {k: v for k, v in base.items()
+                                                   if k not in ("photo_time", "carousel_time")})
+
+
+def test_photo_post_one_a_day_away_from_reels(monkeypatch):
+    from datetime import datetime, timezone
+    from gtc.publisher import photo_picks
+    _no_fixed_times(monkeypatch)
+    def clip(i, iso, hook):
+        return {"id": i, "scheduled_at": iso,
+                "moment_json": json.dumps({"hook_score": hook, "breakdown": "Our line"})}
+    clips = [clip(1, "2026-12-03T07:30:00+00:00", 9),    # 13:00 IST — IG reel
+             clip(2, "2026-12-03T14:00:00+00:00", 7),    # 19:30 IST
+             clip(3, "2026-12-03T18:00:00+00:00", 5)]    # 23:30 IST
+    picks = photo_picks(clips, ig={1})
+    assert list(picks) == [2]                            # best hook that isn't already a reel
+    at = picks[2]
+    assert abs((at - datetime(2026, 12, 3, 7, 30, tzinfo=timezone.utc)).total_seconds()) >= 4 * 3600
+
+
+def test_fixed_image_post_times(monkeypatch):
+    """settings posting.photo_time / carousel_time pin the 2 daily image posts."""
+    from datetime import date
+    from gtc import publisher
+    base = publisher.cfg()
+    monkeypatch.setattr(publisher, "cfg", lambda: {**base, "photo_time": "13:00", "carousel_time": "21:30"})
+    monkeypatch.setattr(publisher, "photo_picks", publisher.photo_picks)
+    from gtc import carousel
+    monkeypatch.setattr(carousel, "is_carousel_day", lambda d: True)
+    clips = [{"id": 1, "scheduled_at": "2099-12-03T02:00:00+00:00",
+              "moment_json": json.dumps({"hook_score": 5, "breakdown": "x"})}]
+    at = publisher.photo_picks(clips, ig=set())[1]
+    assert (at.hour, at.minute) == (13, 0)
+    car = publisher.carousel_times(clips, ig={1})[date(2099, 12, 3)]
+    assert (car.hour, car.minute) == (21, 30)
+
+
+def test_ig_picks_plan_around_posts_booked_in_meta(monkeypatch):
+    from gtc import commentary
+    monkeypatch.setattr(commentary, "enabled", lambda: False)
+    from gtc.publisher import ig_picks
+    def clip(i, iso):
+        return {"id": i, "scheduled_at": iso, "moment_json": json.dumps({"hook_score": 9 - i})}
+    clips = [clip(1, "2026-12-03T03:30:00+05:30"), clip(2, "2026-12-03T19:30:00+05:30"),
+             clip(3, "2026-12-03T23:30:00+05:30"), clip(4, "2026-12-03T12:00:00+05:30")]
+    booked = [{"at": "2026-12-03T04:30:00+05:30", "platform": "ig", "clip": 9},
+              {"at": "2026-12-03T08:30:00+05:30", "platform": "ig", "clip": 4},
+              {"at": "2026-12-03T10:00:00+05:30", "platform": "fb", "clip": 8}]
+    picks = ig_picks(clips, max_per_day=3, min_gap_h=4, booked=booked)
+    assert 1 not in picks          # 1 h from a booked reel
+    assert 4 not in picks          # already booked on Instagram
+    assert picks == {2}            # 2 booked + 1 = the day's max of 3
+
+
+def test_glamour_on_days_without_a_carousel(monkeypatch):
+    from datetime import date, datetime
+    from gtc import carousel, publisher
+    from gtc.review import tz
+    monkeypatch.setattr(carousel, "cfg", lambda: {"every_days": 2})
+    clips = [{"id": i, "scheduled_at": f"2099-12-{d:02d}T10:00:00+05:30"} for i, d in enumerate(range(3, 9))]
+    g = publisher.glamour_times(clips, now=datetime(2099, 12, 1, tzinfo=tz()))
+    assert g and all(not carousel.is_carousel_day(d) for d in g)
+    assert len(g) == 3 and all((at.hour, at.minute) == (21, 30) for at in g.values())
+
+
+def test_couple_memes_on_carousel_days(monkeypatch):
+    from datetime import datetime
+    from gtc import carousel, publisher
+    from gtc.review import tz
+    monkeypatch.setattr(carousel, "cfg", lambda: {"every_days": 2})
+    clips = [{"id": i, "scheduled_at": f"2099-12-{d:02d}T10:00:00+05:30"} for i, d in enumerate(range(3, 9))]
+    c = publisher.couple_times(clips, now=datetime(2099, 12, 1, tzinfo=tz()))
+    g = publisher.glamour_times(clips, now=datetime(2099, 12, 1, tzinfo=tz()))
+    assert len(c) == 3 and not set(c) & set(g) and all(carousel.is_carousel_day(d) for d in c)
+
+
+def test_ig_reels_take_one_slot_each(monkeypatch):
+    """posting.ig_times: morning/noon/evening/night — one narrated reel per slot, booked slots skipped."""
+    from datetime import date
+    from gtc import publisher
+    from gtc.review import tz
+    base = publisher.cfg()
+    monkeypatch.setattr(publisher, "cfg", lambda: {**base, "ig_times": ["08:00", "12:00", "18:30", "22:00"]})
+    def clip(i, iso, hook):
+        return {"id": i, "scheduled_at": iso, "moment_json": json.dumps(
+            {"hook_score": hook, "voiceover": "v", "breakdown": "b", "commentary_rendered": True})}
+    clips = [clip(1, "2099-12-03T03:30:00+05:30", 9), clip(2, "2099-12-03T07:30:00+05:30", 8),
+             clip(3, "2099-12-03T19:30:00+05:30", 7), clip(4, "2099-12-03T23:30:00+05:30", 6),
+             clip(5, "2099-12-03T23:45:00+05:30", 5)]
+    picks = publisher.ig_picks(clips)
+    assert picks == {1, 2, 3, 4}                      # four slots a day, the 5th clip has no slot
+    at = publisher.ig_slot_times(clips, picks)
+    assert [(at[i].hour, at[i].minute) for i in (1, 2, 3, 4)] == [(8, 0), (12, 0), (18, 30), (22, 0)]
+    # the 18:30 slot is already booked in Meta → three slots left, in the order they are listed
+    booked = [{"at": "2099-12-03T18:30:00+05:30", "platform": "ig", "clip": 99}]
+    picks = publisher.ig_picks(clips, booked=booked)
+    assert picks == {1, 2, 3}
+    at = publisher.ig_slot_times(clips, picks, booked)
+    assert [(at[i].hour, at[i].minute) for i in (1, 2, 3)] == [(8, 0), (12, 0), (22, 0)]

@@ -120,6 +120,9 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     try:
         if kind in ("ap", "apc"):                  # apc = "post anyway" on a flagged clip
             plats = rv.parse_platforms(rest[0].split(",") if rest and rest[0] != "all" else [])
+            own = db.get_clip(clip_id)
+            if (not rest or rest[0] == "all") and own["format"] == "layout" and own["platforms"]:
+                plats = [p for p in own["platforms"].split(",") if p]   # new-layout videos: their own YT + FB + IG
             if kind == "ap" and rv.gate_flags(db.get_clip(clip_id)):
                 await _answer(q)
                 await q.message.reply_text(
@@ -232,7 +235,9 @@ async def tick(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not path.exists():
             db.update_clip(clip["id"], status="rerender")
             continue
-        preview = path.with_name("preview.mp4")
+        # the light 720p Telegram copy lives in telegram/, so final.mp4 is the only video in the case folder (user, 10 Dec)
+        preview = path.parent / "telegram" / "preview_720p.mp4"
+        preview.parent.mkdir(parents=True, exist_ok=True)
         if not preview.exists() or preview.stat().st_mtime < path.stat().st_mtime:
             await asyncio.to_thread(make_preview, path, preview)
         with open(preview, "rb") as f:
@@ -243,6 +248,12 @@ async def tick(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             )
         db.update_clip(clip["id"], status="in_review", tg_message_id=msg.message_id)
         db.log(clip["id"], "sent_for_review")
+
+
+def finder_enabled() -> bool:
+    """The streamer finder (stream scans, mission scans, moment finding). Off since 10 Dec (user):
+    review, posting, the monitor and views keep running for the clips already made."""
+    return bool((settings().get("finder") or {}).get("enabled", True))
 
 
 # ---------- background job: source finder (Phase 2) ---------------------
@@ -306,10 +317,14 @@ def backlog_full(db: DB) -> bool:
     from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc)
     horizon, need = fill_horizon(now)       # normally the next 24h, so empty slots get filled
+    # only streamer clips fill the streamer slots: the planned layout videos (format "layout",
+    # made by hand from CONTENT_PLAN.md) have their own slots and must not pause the finder
     waiting = db.conn.execute(
-        "SELECT COUNT(*) FROM clips WHERE status IN ('rerender','ready','in_review')").fetchone()[0]
+        "SELECT COUNT(*) FROM clips WHERE status IN ('rerender','ready','in_review') "
+        "AND COALESCE(format, '') != 'layout'").fetchone()[0]
     waiting += sum(1 for r in db.booked()                             # slot still ahead
-                   if not r["scheduled_at"] or now < datetime.fromisoformat(r["scheduled_at"]) <= horizon)
+                   if (r["format"] if "format" in r.keys() else "") != "layout"
+                   and (not r["scheduled_at"] or now < datetime.fromisoformat(r["scheduled_at"]) <= horizon))
     return waiting >= need
 
 
@@ -635,10 +650,14 @@ def run() -> None:
     app.add_handler(CommandHandler(COMMANDS, on_command))
     app.add_handler(CallbackQueryHandler(on_button))
     app.job_queue.run_repeating(tick, interval=settings()["review"]["poll_seconds"], first=3)
-    app.job_queue.run_repeating(scan_job, interval=settings()["sources"]["scan_minutes"] * 60,
-                                first=90, job_kwargs={"max_instances": 1, "coalesce": True})
-    app.job_queue.run_repeating(mission_job, interval=10 * 60, first=240,
-                                job_kwargs={"max_instances": 1, "coalesce": True})
+    finder_on = finder_enabled()
+    if finder_on:                                       # the streamer finder: scans, missions, moments
+        app.job_queue.run_repeating(scan_job, interval=settings()["sources"]["scan_minutes"] * 60,
+                                    first=90, job_kwargs={"max_instances": 1, "coalesce": True})
+        app.job_queue.run_repeating(mission_job, interval=10 * 60, first=240,
+                                    job_kwargs={"max_instances": 1, "coalesce": True})
+    else:
+        log.info("finder is off (settings finder.enabled): no stream scans, missions or moment finding")
     post_cfg = settings().get("posting", {})
     app.job_queue.run_repeating(post_job, interval=post_cfg.get("check_minutes", 1) * 60, first=30,
                                 job_kwargs={"max_instances": 1, "coalesce": True})
@@ -646,7 +665,9 @@ def run() -> None:
                                 job_kwargs={"max_instances": 1, "coalesce": True})
     app.job_queue.run_repeating(views_job, interval=30 * 60, first=120,
                                 job_kwargs={"max_instances": 1, "coalesce": True})
-    if settings()["moments"].get("backend") == "subscription" or sec.anthropic_api_key:
+    if not finder_on:
+        pass
+    elif settings()["moments"].get("backend") == "subscription" or sec.anthropic_api_key:
         app.job_queue.run_repeating(process_job, interval=settings()["moments"]["process_minutes"] * 60,
                                     first=300, job_kwargs={"max_instances": 1, "coalesce": True})
     else:

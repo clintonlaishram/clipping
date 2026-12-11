@@ -102,6 +102,9 @@ def test_layout_fit_without_faces(tmp_path):
     {"type": "gameplay", "cam": [0, 400, 480, 320], "src": [1920, 1080]},
     {"type": "gameplay"},
     {"type": "bubble", "cam": [1400, 600, 480, 320], "src": [1920, 1080]},
+    {"type": "card"},
+    {"type": "card", "cam": [1400, 600, 480, 320], "src": [1920, 1080]},
+    {"type": "card", "cam": [1400, 600, 480, 320], "src": [1920, 1080], "facecam": False},
 ])
 def test_render_layouts_with_captions_and_punch(tmp_path, monkeypatch, lay):
     import gtc.render as r
@@ -113,7 +116,7 @@ def test_render_layouts_with_captions_and_punch(tmp_path, monkeypatch, lay):
                          punch_at=1.5)
     info = probe(out)
     assert (info["width"], info["height"]) == (1080, 1920)
-    assert info["duration"] == pytest.approx(6.0, abs=0.15)
+    assert info["duration"] == pytest.approx(5.5, abs=0.15)      # 6 s clip, 0.5 s go into the seamless loop
 
 
 CAM = {"type": "split", "cam": [1400, 600, 480, 320], "src": [1920, 1080], "face": None}
@@ -153,3 +156,57 @@ def test_layout_and_caption_commands():
     assert db.get("captions") == "off"
     review.handle_command(db, "/bleeplevel", ["strict"])
     assert db.get("bleep_level") == "strict"
+
+
+def test_streamer_clips_use_only_bubble_or_card():
+    """User, 9 Dec: streamer clips are either the bubble (big heading, facecam in a small box) or the card."""
+    from gtc import edit
+    for i in range(10):
+        assert edit.title_style_for(i, {"type": "bubble"}) == "outline"
+        for kind in ("split", "gameplay", "crop", "fit"):
+            assert edit.title_style_for(i, {"type": kind}) == "news"
+    assert edit.card_layout({"type": "split", "cam": [1, 2, 3, 4]}) == {"type": "card", "cam": [1, 2, 3, 4], "facecam": True}
+    assert edit.card_layout({"type": "gameplay"})["facecam"] is False              # no webcam: header + gameplay
+
+
+def test_commentary_adds_narrator_and_freeze(tmp_path, monkeypatch):
+    """Our narrator + freeze-frame breakdown: longer by the freeze, card at the freeze, audio kept."""
+    from gtc import commentary
+    from gtc.render import make_test_source, probe
+    src = make_test_source(tmp_path / "src.mp4", 10)
+    out = commentary.add_commentary(src, tmp_path / "out.mp4",
+                                    {"voiceover": "He had one job.", "breakdown": "The vault timer is ninety seconds.",
+                                     "beat": "DID YOU KNOW?"}, punch_at=6.0, work=tmp_path / "w")
+    info = probe(out)
+    assert info["has_audio"]
+    assert info["duration"] >= 10 + 2.3                 # the freeze adds its seconds
+    assert commentary.freeze_point(10, 1.5, 6.0) == 5.7  # just before the punch
+    assert commentary.freeze_point(3, 2.5, None) is None # too short: intro voice only
+    assert commentary.add_commentary(make_test_source(tmp_path / "s3.mp4", 3), tmp_path / "o3.mp4",
+                                     {"breakdown": "x", "beat": "WAIT FOR IT"}, work=tmp_path / "w3") is None
+    monkeypatch.setattr(commentary, "intro_on", lambda: True)   # the optional narrated intro still works
+    out2 = commentary.add_commentary(src, tmp_path / "out2.mp4",
+                                     {"voiceover": "He had one job.", "breakdown": "Ninety seconds.",
+                                      "beat": "WAIT FOR IT"}, punch_at=6.0, work=tmp_path / "w2")
+    assert probe(out2)["has_audio"]
+
+
+def test_finder_switch(monkeypatch):
+    from gtc import bot
+    monkeypatch.setattr(bot, "settings", lambda: {"finder": {"enabled": False}})
+    assert bot.finder_enabled() is False
+    monkeypatch.setattr(bot, "settings", lambda: {})
+    assert bot.finder_enabled() is True                  # no setting = on (old behaviour)
+
+
+def test_clean_crop_keeps_the_window_near_the_middle_beside_the_webcam():
+    """Left of the webcam is too narrow, so the window goes right of it, but as close to the frame
+    centre as it can (the car is usually in the middle; centring it in the area cut the car off, #194)."""
+    from gtc.render import clean_crop
+    x, y, w, h = clean_crop(1920, 1080, [0, 412, 464, 309], 1080 / 1500)
+    assert x >= 464                                   # still clear of the webcam
+    assert x <= 960 - w / 2 + 1                       # but leaning toward the middle
+    assert x < 650 and x + w > 1250                   # the car in the middle (x 650-1250) is all in
+    assert (y, h) == (0, 1080)
+    x, _, w, _ = clean_crop(1920, 1080, None, 1080 / 1500)
+    assert abs(x + w / 2 - 960) <= 2                  # no webcam: centred

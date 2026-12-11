@@ -14,14 +14,15 @@ brand:
     heading: "/System/Library/Fonts/Supplemental/Impact.ttf"
     body: "/System/Library/Fonts/Supplemental/Arial Black.ttf"
     plain: "/System/Library/Fonts/HelveticaNeue.ttc"   # meme-page style title (normal font)
-  end_card_seconds: 1.0          # animated sunset card (builds in ~0.5 s); the sound fades out under it
-  end_card_text: "FOLLOW FOR MORE HEISTS"
 
 video:
   width: 1080
   height: 1920
   fps: 30
   max_seconds: 60
+  # 9 Dec: no end card and no Follow pop-up; every reel loops seamlessly instead: its last
+  # `loop_fade` seconds dissolve into the first frames (picture and sound). 0 = off.
+  loop_fade: 0.5
   encoder: "h264_videotoolbox"   # Apple hardware encoder; fallback: libx264
   bitrate: "12M"                  # higher bitrate so the platforms' re-encode starts from a sharp file
   # colour grade + sharpening on every clip (richer colour, lifted shadows, warm highlights);
@@ -31,16 +32,33 @@ video:
   master_4k: {enabled: true, width: 2160, height: 3840, bitrate: "45M", sharpen: 0.45}
   grade: "curves=all='0/0.03 0.25/0.30 0.75/0.80 1/1',eq=contrast=1.06:saturation=1.22,colorbalance=rm=0.03:bm=0.02:rh=0.04:bh=-0.03,unsharp=5:5:0.7:5:5:0.0"
 
+# Our narrator on every clip (intro voiceover + a freeze-frame "breakdown" card halfway), so reels
+# are our own edit — Instagram flagged plain reposts as "Duplicated content". Only clips with it go to IG.
+# voice: "auto" = best installed (Premium voices sound human — free in System Settings → Accessibility →
+# Spoken Content → Manage Voices), or any name from `say -v '?'`; rate: words/min; pitch: <1 = deeper
+# intro: also narrate over the opening seconds (off: only the mid-clip breakdown is voiced)
+commentary: {enabled: true, intro: false, voice: "Zoe (Premium)", rate: 180, pitch: 1.0}
+# carousel: one fully original GTA 6 carousel every `every_days` days in the meta-pack, fashion ones
+# taking turns with the rest (our text + design, no footage;
+# Claude checks facts with a web search, sources saved next to the slides)
+carousel: {enabled: true, every_days: 2}
+
 schedule:
   timezone: "Asia/Kolkata"
   # Default posting slots (local time). Approved clips go to the next free slot.
   # 6 a day: a new channel grows on steady quality, not volume (weak Shorts shrink the next test audience)
-  slots: ["01:30", "04:30", "06:30", "13:00", "19:30", "23:30"]   # 6 a day (all audiences)
+  # 2 Dec: 4 reels a day (was 6). Views fell to ~0 after bursts of uploads; fewer, spaced 4 h apart
+  # (so every reel can also go to Instagram) at each audience's evening.
+  # 10 Dec (content plan): streamer clips only at 03:30 and 23:30; 07:30 / 13:00 / 17:30 belong to the new layouts
+  slots: ["03:30", "23:30"]   # 2 streamer clips a day
+  start_date: "2026-12-13"   # 10 Dec (user): approved streamer clips start on 13 Dec (11–12 Dec keep the old ones)
   # Each clip goes to the next free slot of its audience:
   audience_slots:
     # YouTube views (27–30 Nov): global slots ~3× India; 23:30 IST (UK evening / US lunch) best
-    global: ["23:30", "01:30", "04:30", "06:30"]   # UK evening / US afternoon → US evening (6–8 pm ET)
-    india: ["13:00", "19:30"]    # Indian lunch break and prime time (Hindi clips also go to IG/FB pack)
+    # 23:30 = UK 6 pm / US 1 pm ET (our best slot so far) · 03:30 = UK 10 pm / US 5 pm ET ·
+    # 07:30 = US 9 pm ET / 6 pm PT (gaming prime time)
+    global: ["23:30", "03:30"]
+    india: ["23:30"]             # 10 Dec: Indian streamers take 23:30 (17:30 is a new-layout slot now)
 
 bleep:
   style: "beep"     # beep | mute
@@ -51,7 +69,12 @@ review:
   # How often (seconds) the bot looks for new clips to send for review.
   poll_seconds: 20
 
-platforms: ["yt"]   # Meta account on hold — switch back to ["yt", "ig", "fb"] after meta-login
+platforms: ["yt", "fb", "ig"]   # 10 Dec (user): all three; streamer clips never get IG (review.approve). FB/IG posts wait until `python -m gtc meta-login`
+
+# The streamer finder: stream scans, mission scans and moment finding (making new streamer clips).
+# Off since 10 Dec (user): review, posting, the monitor and views keep running for the clips already made.
+finder:
+  enabled: false  # 10 Dec night (user: "all off for searching and creating"): every streamer slot to 5 Jan is filled
 
 sources:
   scan_minutes: 20          # how often to look for new streams/clips
@@ -61,7 +84,7 @@ sources:
   min_clip_views: 500       # ignore tiny Twitch clips
   notify_new: true          # Telegram summary when new GTA VI sources appear
   search:                   # full GTA VI gameplay from ANY YouTube channel (this month's uploads)
-    queries: ["GTA 6 full gameplay", "GTA 6 walkthrough part", "GTA 6 lets play"]
+    queries: []             # 10 Dec (user): off — only the 6 streamers in watchlist.yaml (was: "GTA 6 full gameplay", "GTA 6 walkthrough part", "GTA 6 lets play")
     max_results: 20
     min_minutes: 20         # full sessions only, not edits/shorts
     min_views: 50000
@@ -76,19 +99,21 @@ moments:
   claude_model: "claude-opus-5-5"   # API backend model
   claude_effort: "medium"      # low | medium | high
   process_minutes: 5           # raised 1 Dec (was 10)
-  make_hours: ["22:00", "09:00"]   # IST: only find/make new clips at night (Mac free by day); posting + review run all day
+  make_hours: null   # all day (user, 10 Dec: "create now no issue"); was ["19:00", "09:00"] night only
   max_vod_hours: 6             # hype-scan at most this much GTA VI time per stream
-  candidates_per_source: 20    # loudest/most-chatty windows sent to Whisper + Claude
+  candidates_per_source: 30    # loudest/most-chatty windows sent to Whisper + Claude (10 Dec: 20 → 30, more to choose from with the higher bar)
   clips_per_source: 2          # only the 2 strongest moments per stream (quality over volume)
   min_candidates: 12            # always give Claude at least this many moments per stream (calm / Hindi streams)
-  min_hook_score: 6            # Claude's 1–10 hook score needed (viewer-made clips: 1 lower; English plain reactions: 1 higher)
-  min_hook_score_hi: 5         # Hindi streamers (Indian slots)
-  max_clips_per_day: 35        # raised 1 Dec: fill the week (was 12)
-  fill_until: 2026-12-06       # keep making clips until every slot up to this day (IST) has one; remove to go back to 24 h ahead
-  min_seconds: 15             # clip length 15–28 s — IG/FB viewers leave around 10 s, so short + hook first
-  max_seconds: 28
+  min_hook_score: 8            # 10 Dec (user: only what goes viral): was 6. Claude's 1–10 hook score needed (viewer-made clips: 1 lower; English plain reactions: 1 higher)
+  min_hook_score_hi: 7         # Hindi streamers (GamerFleet); 10 Dec: was 5
+  min_hook_score_fallback: 6   # if no moment in a source reaches 8, use its best one if it scores at least this (10 Dec, user: 7 → 6 to fill the empty slots)
+  max_clips_per_day: 4         # back to 4 (10 Dec night) after the fill-up to 5 Jan
+  fill_until: 2027-01-05       # 10 Dec (user): fill every streamer slot in CONTENT_PLAN.md (to 5 Jan); max_clips_per_day still caps the pace
+  min_seconds: 31             # clip length 30–40 s (9 Dec: was 25–40; the seamless loop takes 0.5 s, so
+  max_seconds: 40             #   31 → ~30.5 s finished). 2 Dec: setup → payoff → reaction
 
 posting:
+  manual_layouts: ["listicle", "clean"]   # 10 Dec (user): silent layouts are uploaded by hand in the browser (music picked in the app); the bot never posts them
   youtube_privacy: "public"        # public | unlisted | private
   # Upload at the slot time: Shorts pre-scheduled 8–25 h ahead got 0–5 views vs ~14 uploaded live
   youtube_native_schedule: false
@@ -99,9 +124,29 @@ posting:
   check_minutes: 1                 # how often the bot looks for due posts
   monitor_hours: 6                 # YouTube copyright/rejection check
   # Facebook Reels only take off in Indian afternoon/evening: the meta-pack gives FB its own time
-  fb_times: {"01:30": "17:00", "04:30": "16:00", "06:30": "18:00", "08:30": "20:30", "23:30": "22:30"}
-  ig_max_per_day: 3        # meta-pack: Instagram reels per day (FB gets every clip)
+  # Facebook (2 Dec research): India is FB Reels' biggest market and our FB reels only took off in
+  # Indian afternoon/evening; studies: India 3:30–5:30 pm and 8–10 pm IST, US mornings ~9 am ET (=19:30 IST).
+  # 4 FB reels, 2 h apart: 16:00 · 18:00 · 20:00 (also US 9:30 am ET) · 22:00
+  fb_times: {"03:30": "03:30", "07:30": "07:30", "17:30": "17:30", "23:30": "23:30"}   # 3 Dec: user — FB reels at the same times as the slots
+  # 2 FB image posts, away from the reels: carousel 09:00 (morning = FB's strongest band), tip card 13:00 (lunch)
+  fb_carousel_time: "09:00"
+  fb_photo_time: "13:00"
+  # Instagram reels: ONE per slot — morning · noon · evening · night (3 Dec: user's rule). The meta-pack
+  # gives each narrated clip a slot; slots already booked in Meta (kv meta_booked) are skipped. Remove this
+  # line to go back to ig_max_per_day / ig_min_gap_hours (reels at the clips' own YouTube times).
+  ig_times: ["08:00", "12:00", "18:30", "22:00"]
+  ig_max_per_day: 4        # meta-pack: Instagram reels per day (FB gets every clip)
   ig_min_gap_hours: 4      # meta-pack: hours between Instagram reels
+  # 2 image posts a day (IG + FB): tip card at Indian lunch / UK morning, carousel at Indian
+  # evening / UK afternoon — carousels get swiped most when people relax in the evening
+  photo_time: "13:00"
+  carousel_time: "21:30"
+  # "women of Leonida" glamour post (empowerment angle) on the days without a carousel, same slot
+  glamour_posts: true
+  # Jason & Lucia couple meme on the carousel days (so each day has one people post), away from other posts
+  couple_posts: true
+  couple_time: "17:00"
+  fb_couple_time: "11:00"
 
 # Phase 7 — mission focus: find one story mission in every creator's streams and
 # build reaction-comparison Shorts (same scene, several creators back to back).
@@ -117,8 +162,8 @@ missions:
     daily_compare: 1             # 1 Mandy clip a day, always a 🎭 comparison (3 creators back to back) —
     daily_single: 0              #   our own edit, so it counts as original content for monetisation
     creators_per_video: 3
-    seconds_per_creator: 9       # each creator's piece in a comparison (3 × 9 s ≈ 27 s)
-    single_seconds: 25           # a single-creator Mandy clip
+    seconds_per_creator: 12      # each creator's piece in a comparison (3 × 12 s ≈ 36 s; 9 Dec: 30–40 s reels)
+    single_seconds: 35           # a single-creator Mandy clip
     # The beat to compare: Jason fixing the kitchen sink while Mandy stands over him
     # in her bikini. Pieces start `beat_offset` seconds before this line.
     beat: "what you can learn from a little scrolling on snapmatic"
@@ -152,8 +197,8 @@ missions:
     daily_compare: 1             # 1 Vicki clip a day, always a comparison (original edit)
     daily_single: 0
     creators_per_video: 3
-    seconds_per_creator: 9
-    single_seconds: 25
+    seconds_per_creator: 12
+    single_seconds: 35
     # The beat: Jason sees the pills are from 24/7 → Lucia got scammed (streamers lose it)
     beat: "i think she got these from"
     beat_offset: -4

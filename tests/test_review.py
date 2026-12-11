@@ -9,6 +9,12 @@ from gtc.db import DB
 NOW = datetime(2026, 11, 26, 14, 0, tzinfo=rv.tz())  # Thu 14:00 IST
 
 
+@pytest.fixture(autouse=True)
+def no_start_date(monkeypatch):
+    """These tests run on fixed dates; schedule.start_date (the real one) is tested on its own."""
+    monkeypatch.setitem(rv.settings()["schedule"], "start_date", None)
+
+
 @pytest.fixture
 def db():
     d = DB(":memory:")
@@ -26,9 +32,10 @@ def test_approve_all_goes_to_next_slot(db):
     out = run(db, "/approve 1")
     clip = db.get_clip(1)
     assert clip["status"] == "scheduled"
-    assert clip["platforms"] == ",".join(rv.settings()["platforms"])
+    no_ig = [p for p in rv.settings()["platforms"] if p != "ig"]        # a streamer clip: never Instagram
+    assert clip["platforms"] == ",".join(no_ig)
     assert datetime.fromisoformat(clip["scheduled_at"]).strftime("%H:%M") == [t for t in rv.slots_for("global") if t > "14:00"][0]
-    assert {p["platform"] for p in db.posts_for(1)} == set(rv.settings()["platforms"])
+    assert {p["platform"] for p in db.posts_for(1)} == set(no_ig)
     assert "approved" in out
 
 
@@ -52,7 +59,7 @@ def test_indian_creators_post_in_indian_prime_time(db):
 def test_approve_selected_platforms_and_now(db):
     run(db, "/approve #1 youtube insta now")
     clip = db.get_clip(1)
-    assert clip["platforms"] == "yt,ig"
+    assert clip["platforms"] == "yt"                     # asked yt + ig: a streamer clip never goes to Instagram
     assert clip["scheduled_at"] == NOW.isoformat()
 
 
@@ -141,3 +148,57 @@ def test_review_caption_stays_valid_html_when_long(db):
     assert len(text) <= 1024
     for tag in ("b", "i"):
         assert len(re.findall(f"<{tag}>", text)) == len(re.findall(f"</{tag}>", text))
+
+
+def test_approve_keeps_a_planned_slot():
+    """New-layout videos from CONTENT_PLAN.md arrive with their planned time; approving keeps it."""
+    from datetime import datetime, timedelta
+    from gtc import review
+    from gtc.db import DB
+    db = DB(":memory:")
+    planned = (datetime.now(review.tz()) + timedelta(days=2)).replace(hour=7, minute=30, second=0, microsecond=0)
+    cid = db.add_clip(status="in_review", streamer="Munoa", heading="the calmest place in GTA 6",
+                      risk_level="low", scheduled_at=planned.isoformat(), video_path="x.mp4")
+    assert "Planned:" in review.review_caption(db.get_clip(cid))
+    review.approve(db, cid, ["yt"])
+    assert db.get_clip(cid)["scheduled_at"] == planned.isoformat()
+    past = db.add_clip(status="in_review", streamer="X", heading="h", risk_level="low",
+                       scheduled_at="2000-01-01T07:30:00+05:30", video_path="x.mp4")
+    review.approve(db, past, ["yt"])
+    assert db.get_clip(past)["scheduled_at"] != "2000-01-01T07:30:00+05:30"     # a past plan → next free slot
+
+
+def test_streamer_clips_never_go_to_instagram():
+    from gtc import review
+    from gtc.db import DB
+    db = DB(":memory:")
+    stream = db.add_clip(status="in_review", streamer="CaseOh", heading="h", risk_level="low", video_path="x.mp4", format="single")
+    review.approve(db, stream, ["yt", "fb", "ig"])
+    assert db.get_clip(stream)["platforms"] == "yt,fb"
+    new = db.add_clip(status="in_review", streamer="Munoa", heading="h", risk_level="low", video_path="x.mp4", format="layout")
+    review.approve(db, new, ["yt", "fb", "ig"])
+    assert db.get_clip(new)["platforms"] == "yt,fb,ig"
+
+
+def test_streamer_clips_wait_for_the_start_date(db, monkeypatch):
+    """schedule.start_date: approved streamer clips don't take slots before it (user, 10 Dec: from 13 Dec)."""
+    monkeypatch.setitem(rv.settings()["schedule"], "start_date", "2026-11-29")
+    run(db, "/approve 1")
+    when = datetime.fromisoformat(db.get_clip(1)["scheduled_at"])
+    assert when.date().isoformat() == "2026-11-29"
+    assert when.strftime("%H:%M") == rv.slots_for("global")[0]               # its preferred slot that day
+
+
+def test_silent_layouts_are_manual_uploads(db, monkeypatch):
+    """posting.manual_layouts (user, 10 Dec): List / Clean videos are uploaded by hand in the browser
+    with music picked in the app, so approving one schedules it but queues nothing for the bot."""
+    monkeypatch.setitem(rv.settings()["posting"], "manual_layouts", ["listicle", "clean"])
+    db.add_clip(status="in_review", heading="part 1", format="layout",
+                layout_json=json.dumps({"type": "listicle"}), scheduled_at="2026-11-27T17:30:00+05:30")
+    db.add_clip(status="in_review", heading="story", format="layout",
+                layout_json=json.dumps({"type": "story"}), scheduled_at="2026-11-27T13:00:00+05:30")
+    out = run(db, "/approve 2")
+    assert db.get_clip(2)["status"] == "scheduled" and db.posts_for(2) == []
+    assert "manual upload" in out
+    run(db, "/approve 3")
+    assert {p["platform"] for p in db.posts_for(3)} == {"yt", "fb", "ig"}

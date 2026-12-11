@@ -32,8 +32,10 @@ class SkipSource(RuntimeError):
 
 def clips_today(db: DB) -> int:
     today = datetime.now(timezone.utc).date().isoformat()
+    # streamer clips only: the planned layout videos (format "layout") don't use the finder's daily cap
     return db.conn.execute(
-        "SELECT COUNT(*) FROM events WHERE kind = 'created' AND at >= ?", (today,)
+        "SELECT COUNT(*) FROM events e LEFT JOIN clips c ON c.id = e.clip_id "
+        "WHERE e.kind = 'created' AND e.at >= ? AND COALESCE(c.format, '') != 'layout'", (today,)
     ).fetchone()[0]
 
 
@@ -245,18 +247,15 @@ def process_source(db: DB, row, rank_fn: Callable = ranker.rank) -> list[int]:
         # viewer-made clips are already crowd-validated → 1 point lower bar
         base = cfg.get("min_hook_score_hi", cfg["min_hook_score"]) if row["lang"] == "hi" else cfg["min_hook_score"]
         bar = base - (1 if row["kind"] == "clip" else 0)
-        for m in moments:
+
+        def fit(m, need):
+            """(m, c, s, e) if moment m clears `need` and makes a usable window, else None."""
             c = by_id.get(m["candidate"])
-            if not c:
-                continue
-            # plain reactions are closest to a repost (Meta "unoriginal content"): they need 1 point
-            # more, except non-English streams, where our translated captions are the added value
-            extra = 1 if m.get("style") == "reaction" and (c.get("language") or row["lang"]) == "en" else 0
-            if m["hook_score"] < bar + extra:
-                continue
+            if not c or m["hook_score"] < need:
+                return None
             if is_repeat(m["heading"], recent + [k[0]["heading"] for k in keep]):
                 log.info("skip repeat: %s", m["heading"])
-                continue
+                return None
             s = max(0.0, min(float(m["start"]), c["length"]))
             e = max(s, min(float(m["end"]), c["length"] + 2))
             if e - s < cfg["min_seconds"]:
@@ -264,9 +263,27 @@ def process_source(db: DB, row, rank_fn: Callable = ranker.rank) -> list[int]:
                 e = min(c["length"] + 2, s + cfg["min_seconds"])
                 s = max(0.0, min(s, e - cfg["min_seconds"]))
             e = min(e, s + cfg["max_seconds"])
-            if e - s < cfg["min_seconds"] - 2:
-                continue
-            keep.append((m, c, s, e))
+            if e - s < min(15, cfg["min_seconds"] - 2):   # short viewer-made clips still count
+                return None
+            return (m, c, s, e)
+
+        for m in moments:
+            c = by_id.get(m["candidate"])
+            # plain reactions are closest to a repost (Meta "unoriginal content"): they need 1 point
+            # more, except non-English streams, where our translated captions are the added value
+            extra = 1 if c and m.get("style") == "reaction" and (c.get("language") or row["lang"]) == "en" else 0
+            k = fit(m, bar + extra)
+            if k:
+                keep.append(k)
+        # user, 10 Dec: if nothing reaches the bar (8), take the single best moment at the fallback (7)
+        floor = cfg.get("min_hook_score_fallback")
+        if not keep and floor is not None and floor < bar:
+            for m in sorted(moments, key=lambda m: -m["hook_score"]):
+                k = fit(m, floor)
+                if k:
+                    log.info("no moment reached %s: using the best %s-scorer: %s", bar, m["hook_score"], m["heading"])
+                    keep.append(k)
+                    break
         keep = keep[: cfg["clips_per_source"]]
 
         # download every kept moment first: if YouTube isn't ready yet, no half-made set of clips

@@ -201,6 +201,39 @@ def _title_plain(img: Image.Image, heading: str, top: int) -> int:
     return bottom
 
 
+
+NEWS_TOP = SAFE_TOP + 250          # news card header when there is only the gameplay strip
+NEWS_TOP_CAM = SAFE_TOP + 40       # … and when the streamer's facecam sits under the gameplay
+
+
+def _title_news(img: Image.Image, heading: str, top: int) -> int:
+    """News-card header (the Dexerto / big GTA-page format): our round avatar, page name and
+    handle, then the headline as big white sentence-case text on black. Returns its bottom."""
+    s = settings()
+    c = s["brand"]["colors"]
+    W = img.width
+    d = ImageDraw.Draw(img)
+    av = 96
+    d.ellipse((SIDE, top, SIDE + av, top + av), fill=_hex(c["dark"]), outline=_hex(c["pink"]), width=5)
+    mono = _font("heading", 40)
+    tw = d.textlength("GTC", font=mono)
+    d.text((SIDE + (av - tw) / 2, top + (av - 46) / 2), "GTC", font=mono, fill=_hex(c["cyan"]))
+    name = " ".join(w.capitalize() for w in s["brand"]["name"].split())
+    d.text((SIDE + av + 24, top + 8), name, font=_plain_font(40), fill=(255, 255, 255, 255))
+    d.text((SIDE + av + 24, top + 56), s["brand"]["handle"], font=_plain_font(30), fill=(160, 160, 170, 255))
+    y = top + av + 34
+    for size in range(68, 44, -4):
+        font = _plain_font(size)
+        lines = _wrap(d, heading, font, W - 2 * SIDE)
+        if len(lines) <= 3:
+            break
+    line_h = int(font.size * 1.2)
+    for line in lines:
+        draw_rich(img, (SIDE, y), line, font, (255, 255, 255, 255))
+        y += line_h
+    return y + 8
+
+
 def _title_label(img: Image.Image, heading: str, top: int) -> int:
     """TikTok-style title: black normal-font text on white rounded labels, centred."""
     W = img.width
@@ -242,7 +275,7 @@ def _title_outline(img: Image.Image, heading: str, top: int) -> int:
 
 def make_overlay(heading: str, case_no: int, spice: int, out: Path,
                  watermark_y: int | None = None, tag: str | None = None,
-                 title_style: str = "box") -> dict:
+                 title_style: str = "box", news_top: int | None = None) -> dict:
     """Top heading block + Wanted Level + watermark. (case_no is no longer drawn —
     the "CASE #" pill was removed; it stays in the signature for callers.)
 
@@ -269,6 +302,13 @@ def make_overlay(heading: str, case_no: int, spice: int, out: Path,
         draw_rich(img, (SIDE + 54, SAFE_TOP + 9), tag, tag_font, _hex(c["white"]))
         d = ImageDraw.Draw(img)
         stars_x = tag_box[2] + 24
+    if title_style == "news":                   # the page name is in the header: no watermark
+        top = news_top if news_top is not None else NEWS_TOP
+        box = (SIDE, top, W - SIDE, _title_news(img, heading, top))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        img.save(out)
+        return {"header_bottom": box[3], "watermark_y": H - SAFE_BOTTOM - 150}
+
     if title_style == "box" or tag:
         draw_stars(d, stars_x, SAFE_TOP - 3, max(1, min(6, spice)), size=32, gap=10)
 
@@ -315,45 +355,7 @@ def _finish_overlay(img, d, s, c, W, H, box, watermark_y, out) -> dict:
     return {"header_bottom": box[3], "watermark_y": wm_y}
 
 
-def make_end_card(out: Path) -> None:
-    s = settings()
-    W, H = s["video"]["width"], s["video"]["height"]
-    c = s["brand"]["colors"]
-    img = Image.new("RGBA", (W, H), _hex(c["dark"], 238))
-    d = ImageDraw.Draw(img)
-
-    name_font = _font("heading", 120)
-    for i, word in enumerate(s["brand"]["name"].split()):
-        color = [c["pink"], c["cyan"], c["orange"]][i % 3]
-        w = d.textlength(word, font=name_font)
-        d.text(((W - w) / 2, 560 + i * 140), word, font=name_font, fill=_hex(color))
-
-    sw = 6 * 80 + 5 * 14  # width of draw_stars(size=40, gap=14)
-    img2 = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    draw_stars(ImageDraw.Draw(img2), int((W - sw) / 2), 1020, 6, size=40, gap=14)
-    img.alpha_composite(img2)
-    d = ImageDraw.Draw(img)
-
-    cta_font = _font("body", 52)
-    cta = s["brand"]["end_card_text"]
-    w = d.textlength(cta, font=cta_font)
-    d.text(((W - w) / 2, 1160), cta, font=cta_font, fill=_hex(c["white"]))
-    h_font = _font("body", 44)
-    w = d.textlength(s["brand"]["handle"], font=h_font)
-    d.text(((W - w) / 2, 1250), s["brand"]["handle"], font=h_font, fill=_hex(c["cyan"]))
-
-    out.parent.mkdir(parents=True, exist_ok=True)
-    img.save(out)
-
-
-# ---------- animated "sunset" end card (original design) ---------------
-#
-# Drawn as separate transparent layers so ffmpeg can animate them over the clip's
-# last frames: a see-through purple→pink→orange sunset tint, a neon frame with palm
-# silhouettes and a striped sun, the page name with a neon glow, and the follow line.
-
-END_VERSION = 2
-SUNSET = ("#2B1E6B", "#6B3FA0", "#E2559B", "#FF9A5A")     # top → bottom
+SUNSET = ("#2B1E6B", "#6B3FA0", "#E2559B", "#FF9A5A")     # top → bottom (brand gradient)
 
 
 def _lerp(a, b, t):
@@ -412,84 +414,3 @@ def _neon(layer: Image.Image, radius: int = 18, boost: int = 2) -> Image.Image:
         out.alpha_composite(glow)
     out.alpha_composite(layer)
     return out
-
-
-def make_end_layers(out_dir: Path) -> dict[str, Path]:
-    """Writes the end-card layers (cached per END_VERSION) and returns their paths:
-    tint, scene (sun + palms + frame), name (+glow), cta."""
-    s = settings()
-    W, H = s["video"]["width"], s["video"]["height"]
-    c = s["brand"]["colors"]
-    out_dir = Path(out_dir) / f"end_v{END_VERSION}"
-    paths = {k: out_dir / f"{k}.png" for k in ("tint", "scene", "name", "cta")}
-    if all(p.exists() for p in paths.values()):
-        return paths
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    # 1. sunset tint — the clip still shows through (more at the top)
-    _gradient(W, H, list(SUNSET), 150, 225).save(paths["tint"])
-
-    # 2. scene: striped sun on the horizon, palms, neon frame
-    scene = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(scene)
-    sun_c, sun_r, hz = (W // 2, 1300), 250, 1420
-    sun = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sun)
-    for y in range(sun_c[1] - sun_r, hz):
-        t = (y - (sun_c[1] - sun_r)) / (2 * sun_r)
-        col = _lerp(_hex("#FFD36E")[:3], _hex("#FF4F9A")[:3], min(1, t))
-        dy = y - sun_c[1]
-        if abs(dy) > sun_r:
-            continue
-        half = math.sqrt(sun_r * sun_r - dy * dy)
-        band = (y - sun_c[1]) // 22
-        if y > sun_c[1] - 40 and band % 2 == 1 and (y % 22) < 4 + 2 * band:   # synthwave stripes
-            continue
-        sd.line([(sun_c[0] - half, y), (sun_c[0] + half, y)], fill=col + (235,))
-    scene.alpha_composite(_neon(sun, 40, 1))
-    d = ImageDraw.Draw(scene)
-    d.rectangle([0, hz, W, H], fill=_hex("#1A0F3A", 235))                        # ground
-    for i in range(1, 9):                                                         # perspective grid
-        y = hz + int((i / 8) ** 2 * (H - hz))
-        d.line([(0, y), (W, y)], fill=_hex(c["pink"], 90), width=2)
-    for i in range(-8, 9):
-        d.line([(W / 2 + i * 30, hz), (W / 2 + i * 260, H)], fill=_hex(c["pink"], 70), width=2)
-    sil = _hex("#140A2E", 255)
-    _palm(d, 120, hz + 30, 560, 0.18, sil)
-    _palm(d, 250, hz + 40, 380, -0.12, sil)
-    _palm(d, W - 130, hz + 30, 620, -0.2, sil)
-    _palm(d, W - 300, hz + 45, 340, 0.1, sil)
-    frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(frame).rounded_rectangle([70, 330, W - 70, H - 330], radius=46,
-                                            outline=_hex(c["cyan"]), width=7)
-    scene.alpha_composite(_neon(frame, 16, 2))
-    scene.save(paths["scene"])
-
-    # 3. page name — big neon lettering, one word per line
-    name = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    nd = ImageDraw.Draw(name)
-    f = _font("heading", 150)
-    words = s["brand"]["name"].split()
-    y = 470
-    for i, word in enumerate(words):
-        w = nd.textlength(word, font=f)
-        nd.text(((W - w) / 2, y), word, font=f, fill=_hex(c["white"]),
-                stroke_width=5, stroke_fill=_hex([c["pink"], c["cyan"], c["orange"]][i % 3]))
-        y += 165
-    _neon(name, 22, 3).save(paths["name"])
-
-    # 4. follow line + handle, in a pill
-    cta = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    cd = ImageDraw.Draw(cta)
-    tf, hf = _font("body", 50), _font("body", 42)
-    text = s["brand"]["end_card_text"]
-    tw = cd.textlength(text, font=tf)
-    py = 1000
-    cd.rounded_rectangle([(W - tw) / 2 - 44, py - 18, (W + tw) / 2 + 44, py + 82], radius=50,
-                         fill=_hex(c["pink"], 235))
-    cd.text(((W - tw) / 2, py), text, font=tf, fill=_hex(c["white"]))
-    hw = cd.textlength(s["brand"]["handle"], font=hf)
-    cd.text(((W - hw) / 2, py + 120), s["brand"]["handle"], font=hf, fill=_hex(c["white"]),
-            stroke_width=3, stroke_fill=_hex("#140A2E"))
-    cta.save(paths["cta"])
-    return paths

@@ -2,7 +2,8 @@
 which clips are being made / rendered / reviewed / scheduled / posted, the mission
 research, the upcoming slots and what still has to be made to fill them.
 
-Read-only: it only looks at the database and the bot's in-memory job flags."""
+The status page is read-only (database + the bot's job flags). The Planner (/planner, gtc/planner_web.py)
+also plays each case's final.mp4 and can approve / reject cases."""
 
 from __future__ import annotations
 
@@ -181,7 +182,7 @@ h1{font-size:18px;margin:0}h2{font-size:13px;text-transform:uppercase;letter-spa
 .dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--gr);margin-right:6px;animation:p 1.4s infinite}
 @keyframes p{50%{opacity:.25}}small{color:var(--mut)}
 </style></head><body>
-<header><h1>🎬 Grand Theft Clipper</h1><span id="bot"></span><span class="grow"></span><small id="now"></small></header>
+<header><h1>🎬 Grand Theft Clipper</h1><span id="bot"></span><span class="grow"></span><a href="/planner" style="margin-right:14px;padding:6px 12px;border-radius:10px;background:#ff3d8b;color:#fff;text-decoration:none;font-weight:700">📅 Planner</a><small id="now"></small></header>
 <div class="wrap">
  <div class="card wide"><h2>Overview</h2><div class="stats" id="stats"></div></div>
  <div class="card"><h2>Running now</h2><div id="running"></div></div>
@@ -225,7 +226,65 @@ load(); setInterval(load,10000);
 
 
 class _Handler(BaseHTTPRequestHandler):
+    def _json(self, obj, code: int = 200) -> None:
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _planner_get(self) -> bool:
+        """The Planner page, its data and the case media. True when handled."""
+        import re
+        from . import planner_web as pw
+        path = self.path.split("?")[0]
+        if path in ("/planner", "/planner/"):
+            body = pw.PAGE.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+        if path == "/api/planner":
+            try:
+                self._json(pw.planner())
+            except Exception as e:  # noqa: BLE001
+                log.exception("planner data failed")
+                self._json({"error": str(e)}, 500)
+            return True
+        m = re.match(r"^/media/(\d+)/(video\.mp4|thumb\.jpg)$", path)
+        if m:
+            cid = int(m.group(1))
+            f = pw.video_path(cid) if m.group(2) == "video.mp4" else pw.thumb_path(cid)
+            if not f:
+                self.send_response(404)
+                self.end_headers()
+                return True
+            pw.serve_file(self, f, "video/mp4" if m.group(2) == "video.mp4" else "image/jpeg")
+            return True
+        return False
+
+    def do_POST(self):  # noqa: N802
+        import re
+        from . import planner_web as pw
+        m = re.match(r"^/api/case/(\d+)/(approve|reject)$", self.path.split("?")[0])
+        if not m:
+            self._json({"error": "not found"}, 404)
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            data = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            cid = int(m.group(1))
+            msg = pw.approve(cid) if m.group(2) == "approve" else pw.reject(cid, data.get("reason", ""))
+            self._json({"ok": True, "message": msg})
+        except Exception as e:  # noqa: BLE001
+            self._json({"ok": False, "error": str(e)}, 400)
+
     def do_GET(self):  # noqa: N802
+        if self._planner_get():
+            return
         if self.path.startswith("/api"):
             try:
                 body, ctype, code = json.dumps(snapshot()).encode(), "application/json", 200

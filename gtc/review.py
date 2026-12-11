@@ -104,8 +104,13 @@ def next_free_slot(db: DB, now: datetime | None = None, audience: str | None = N
     taken = {
         r["scheduled_at"] for r in db.booked(now) if r["scheduled_at"]
     }
-    for day in range(0, 14):
-        date = (now + timedelta(days=day)).date()
+    # schedule.start_date: no streamer slot before this day (user, 10 Dec: the new clips start on 13 Dec)
+    first = now
+    if settings()["schedule"].get("start_date"):
+        s = datetime.fromisoformat(str(settings()["schedule"]["start_date"])).replace(tzinfo=tz())
+        first = max(now, s)
+    for day in range(0, 30):
+        date = (first + timedelta(days=day)).date()
         for slot in slots_for(audience):
             h, m = map(int, slot.split(":"))
             t = datetime(date.year, date.month, date.day, h, m, tzinfo=tz())
@@ -139,6 +144,17 @@ def gate_flags(clip) -> list[str]:
     return checks.get("gate_drop", [])
 
 
+def is_manual_upload(clip) -> bool:
+    """Layouts exported silent for in-app music (settings posting.manual_layouts, user 10 Dec):
+    the bot never posts them; they're uploaded in the browser with the music added by hand."""
+    kinds = (settings().get("posting") or {}).get("manual_layouts") or []
+    try:
+        kind = json.loads(clip["layout_json"] or "{}").get("type")
+    except (TypeError, ValueError):
+        kind = None
+    return clip["format"] == "layout" and kind in kinds
+
+
 def approve(db: DB, clip_id: int, platforms: list[str], when: datetime | None = None,
             now: datetime | None = None, confirm: bool = False) -> str:
     clip = _editable(db, clip_id)
@@ -149,9 +165,23 @@ def approve(db: DB, clip_id: int, platforms: list[str], when: datetime | None = 
         raise ReviewError(f"🛑 Case #{clip_id} was flagged by the safety gate: {'; '.join(flags)[:200]}.\n"
                           f"Posting it can get a strike. If you've watched it and still want it: "
                           f"/approve {clip_id} confirm")
+    if clip["format"] != "layout":
+        # streamer clips never go to Instagram (user, 9–10 Dec: it flagged them as "not yours")
+        platforms = [p for p in platforms if p != "ig"] or ["yt"]
+    if when is None and clip["scheduled_at"]:
+        # planned in CONTENT_PLAN.md (new-layout videos): keep that slot if it's still ahead
+        planned = datetime.fromisoformat(clip["scheduled_at"])
+        if planned > (now or datetime.now(tz())):
+            when = planned
     when = when or next_free_slot(db, now, audience_of(clip))
     db.update_clip(clip_id, status="scheduled", platforms=",".join(platforms),
                    scheduled_at=when.isoformat(), reject_reason=None)
+    if is_manual_upload(clip):
+        # silent layouts (music picked in the app): uploaded by hand in the browser, never by the bot
+        db.clear_queued_posts(clip_id)
+        db.log(clip_id, "approved", f"{platforms} at {when.isoformat()} — manual upload (music in the app)")
+        return (f"✅ Case #{clip_id} approved — manual upload (add the music in the app)\n"
+                f"🕒 {_fmt_when(when.isoformat())}")
     db.queue_posts(clip_id, platforms)
     db.log(clip_id, "approved", f"{platforms} at {when.isoformat()}")
     names = ", ".join(PLATFORM_NAMES[p] for p in platforms)
@@ -346,6 +376,8 @@ def review_caption(clip) -> str:
         lines.append(f"🌍 World Heist — translated from {e(clip['lang'] or '?')}")
     if bleeps:
         lines.append(f"🔇 Bleeps: {', '.join(fmt_time(b[0]) for b in bleeps)}")
+    if clip["scheduled_at"] and clip["status"] != "scheduled":
+        lines.append(f"📅 Planned: {_fmt_when(clip['scheduled_at'])} (approve keeps this time)")
     if clip["source_url"]:
         lines.append(f"🔗 {e(clip['source_url'])}")
     head = "\n".join(lines)[:900]

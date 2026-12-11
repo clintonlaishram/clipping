@@ -138,6 +138,26 @@ def test_plain_reaction_needs_a_higher_score(env):
     assert len(ids) == 1 and json.loads(db.get_clip(ids[0])["moment_json"])["style"] == "gameplay"
 
 
+def test_best_seven_used_when_nothing_reaches_eight(env):
+    db, _ = env
+    cfg = settings()["moments"]
+    bar, floor = cfg["min_hook_score"], cfg["min_hook_score_fallback"]
+    seven = {**moment(0, hook=floor), "heading": "Kai finds the hidden beach"}
+    other = {**moment(1, hook=floor), "heading": "Kai loses the cops in the swamp"}
+    low = {**moment(1, hook=floor - 1), "heading": "Kai buys a hat"}
+    assert floor < bar
+    _, ids = moments.process_next(db, lambda s, c, m: [low, seven, other])
+    assert len(ids) == 1                                       # only the single best fallback moment
+    assert db.get_clip(ids[0])["heading"] == "Kai finds the hidden beach"
+
+
+def test_nothing_made_below_the_fallback(env):
+    db, _ = env
+    floor = settings()["moments"]["min_hook_score_fallback"]
+    _, ids = moments.process_next(db, lambda s, c, m: [moment(0, hook=floor - 1)])
+    assert ids == []
+
+
 def test_short_moment_is_extended_and_long_one_capped(env):
     db, calls = env
     moments.process_next(db, lambda s, c, m: [moment(0, start=2, end=5), moment(1, start=0, end=59)])
@@ -206,3 +226,19 @@ def test_not_ready_source_waits(tmp_path):
     assert next_source(db) is None
     db.conn.execute("UPDATE sources SET updated_at='2000-01-01T00:00:00+00:00'")
     assert next_source(db) is not None
+
+
+def test_post_captions_always_english():
+    # 2 Dec: post captions are English for every streamer, Hindi ones included
+    s = ranker.SYSTEM
+    cap = s[s.index("- caption:"):s.index("- hashtags:")]
+    assert "English" in cap and "never Hindi or Hinglish" in cap
+    assert "ALWAYS write it in Hinglish" not in s
+
+
+def test_layout_videos_do_not_use_the_daily_cap(env):
+    db, _ = env
+    for _ in range(settings()["moments"]["max_clips_per_day"] + 2):
+        cid = db.add_clip(status="held", streamer="X", heading="h", format="layout")
+        db.log(cid, "created", "planned")
+    assert moments.clips_today(db) == 0

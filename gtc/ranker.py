@@ -24,11 +24,14 @@ the "World Heist" format, where we add translated captions.
 
 Pick the moments that would stop a scroller in the first 2 seconds and pay off within {max_s} seconds:
 - rage, panic, shock, big wins, fails, chaos, roasts, banter, genuine reactions to GTA VI
-- a clear setup → payoff; the clip must make sense without context
-- the FIRST 2 SECONDS must already show the funny/shocking part or the streamer's reaction —
-  start at most 1 s before it (viewers on Reels leave by ~10 s), end right after the payoff or
-  reaction (no long tails). Cut at the transcript timestamps so no sentence is cut mid-word.
-- duration between {min_s} and {max_s} seconds (aim for about 20 s; a short lead-up at most)
+- a clear setup → payoff; the clip must make sense to someone who knows NOTHING about the stream:
+  include the setup that explains what is going on (what they are trying to do, what was said,
+  why it matters), then the payoff, then the streamer's full reaction. Never end before the
+  payoff has happened and landed, and never cut off a story or a joke halfway.
+- the FIRST 2 SECONDS still need a hook (something already happening, a strong line, or the
+  streamer's energy) — no dead air or menu screens at the start. Cut at the transcript
+  timestamps so no sentence is cut mid-word; end after the reaction (no long empty tail).
+- duration between {min_s} and {max_s} seconds (aim for about 30 s)
 
 CHAT EXPLOSIONS: a candidate with chat_exploded_at="Ns" is where live chat went crazy — a \
 strong sign something great happened. Chat reacts 5–20 s AFTER the cause (stream delay + typing), \
@@ -91,6 +94,8 @@ the comments ("Which car would you take? 👇", "Left or right?").
 "deadzone 7 / 4"), rare free cars. Heading names the number. Caption says "Save this 📌".
 7. NOSTALGIA / COMPARISON: GTA 5 vs GTA 6, 2013 vs 2026, same spot then vs now.
 8. FAILS & WANTED-LEVEL CHAOS: "5 stars in 10 seconds 🚨", gameplay gone wrong.
+9. "WAIT FOR IT…" DROPS & DIVES (curiosity hook, 18K–500K likes): a jump off a tower or bridge, a dive from a rooftop into a pool, a long fall, a car launched off a ramp — the payoff comes at the end. Heading teases it: "Wait for it… 😳", "Jumped off the tallest tower in Vice City", "Will he make the pool? 👀". Gameplay style. The hook is the stunt and the drop, never anyone's body.
+10. CRASHES (322K likes, 161K shares — "Crashes in GTA 6 part 2 🥀"): brutal or hilarious crashes, physics going wrong. Short, loud, sound-on payoff. Heading like "GTA 6 crash physics are insane 💀".
 
 Reject: dead air, menu/loading talk, sponsor reads, quiet story cutscenes, inside jokes that need \
 context, and anything with nudity or sexual content, real-world violence, slurs or hate, \
@@ -103,9 +108,9 @@ emoji (💀 😭 🔥 😂). Best length is 4–7 words: a relatable POV/"When y
 a concrete claim with a number — the top pages never use more. It must be TRUE to the clip — never invent events (no fake "BANNED", "ARRESTED"). It must say \
 concretely WHAT happens so a stranger gets it instantly — never vague hype like "W MISSION", \
 "STEALTH MODE" or "WRONG SHIP".
-- caption: the post caption, 1 short line + streamer credit ("🎥 @<streamer>"), English. For Hindi \
-streamers ALWAYS write it in Hinglish (Hindi in Roman letters, e.g. "Carry ko GTA 6 mein sabse \
-zyada nafrat kis cheez se hai? 😭") — these hold Indian viewers longest. End with a short \
+- caption: the post caption, 1 short line + streamer credit ("🎥 @<streamer>"), ALWAYS in \
+English — also for Hindi streamers (translate what they say; never Hindi or Hinglish), e.g. \
+"What does Carry hate most in GTA 6? 😭". End with a short \
 question that invites comments when it fits. Story-tension lines work best: "X was supposed to \
 be the chill part… then Y 💀" (expectation → twist). Add ONE share/save nudge when it fits the format: \
 "Send this to your GTA squad 👀" (funny/NPC/chaos), "Save this for later 📌" (tips, easter \
@@ -120,6 +125,14 @@ for genuinely great ones).
 - why: one sentence on why it works.
 - style: "reaction" or "gameplay" (see GAMEPLAY MEME above).
 - added_value: what our edit adds beyond the raw stream (see ORIGINALITY).
+- voiceover: our narrator's intro, spoken over the first seconds, 8–16 words, written the way a person talks (contractions, short sentences), plain English (also \
+for Hindi streamers): the setup, what is at stake or the context a stranger needs — never just \
+what the viewer already sees, never the heading again (e.g. "Alanzoka had thirty-three grand in \
+the bag. One alarm was all it took."). Instagram flagged our plain reposts as duplicated content; \
+our own voice is what makes the reel ours. True to the clip, no swearing, no emoji.
+- breakdown: the line on our freeze-frame card halfway through, 5–12 words — a game fact, the \
+twist setup or the joke (e.g. "The vault timer gives you ninety seconds. He used eighty.").
+- beat: the card label: WAIT FOR IT, DID YOU KNOW?, LOOK CLOSER, PLOT TWIST, THE PLAN or BREAKDOWN.
 - risk_flags: any of ["swearing", "music", "sensitive", "bystander", "misleading_risk"] that apply, \
 else [].
 
@@ -148,9 +161,14 @@ SCHEMA = {
                     "risk_flags": {"type": "array", "items": {"type": "string"}},
                     "style": {"type": "string", "enum": ["reaction", "gameplay"]},
                     "added_value": {"type": "string"},
+                    "voiceover": {"type": "string"},
+                    "breakdown": {"type": "string"},
+                    "beat": {"type": "string", "enum": ["WAIT FOR IT", "DID YOU KNOW?", "LOOK CLOSER",
+                                                        "PLOT TWIST", "THE PLAN", "BREAKDOWN"]},
                 },
                 "required": ["candidate", "start", "end", "heading", "caption", "hashtags",
-                             "spice", "hook_score", "quote", "quote_en", "why", "risk_flags", "style", "added_value"],
+                             "spice", "hook_score", "quote", "quote_en", "why", "risk_flags", "style", "added_value",
+                             "voiceover", "breakdown", "beat"],
                 "additionalProperties": False,
             },
         }
@@ -198,13 +216,14 @@ def rank(source: dict, candidates: list[dict], mode: str = "normal") -> list[dic
 
 
 def ask(system: str, user: str, schema: dict, label: str = "claude",
-        images: list | None = None) -> dict | None:
+        images: list | None = None, web: bool = False) -> dict | None:
     """One structured-output request to Claude on the backend set in
     settings.yaml: 'subscription' (Claude Code on your Claude plan) or 'api'.
     images: optional PNG/JPEG paths shown before the text.
+    web: let Claude search the web first (to check facts) — subscription backend only.
     Returns the parsed JSON, or None if Claude declined."""
     if settings()["moments"].get("backend", "subscription") == "subscription":
-        return _ask_subscription(system, user, schema, label, images)
+        return _ask_subscription(system, user, schema, label, images, web)
     return _ask_api(system, user, schema, label, images)
 
 
@@ -230,8 +249,8 @@ def claude_cli() -> str:
 
 
 def _ask_subscription(system: str, user: str, schema: dict, label: str,
-                      images: list | None = None) -> dict | None:
-    """Claude Code headless (`claude -p`): no tools, no project files, JSON out."""
+                      images: list | None = None, web: bool = False) -> dict | None:
+    """Claude Code headless (`claude -p`): no tools (web search only when `web`), no project files, JSON out."""
     import os
     import subprocess
     import tempfile
@@ -242,8 +261,10 @@ def _ask_subscription(system: str, user: str, schema: dict, label: str,
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("CLAUDE", "ANTHROPIC"))}
     cmd = [claude_cli(), "-p", "--json-schema", json.dumps(schema),
-           "--system-prompt", system, "--tools", "", "--model", cfg.get("subscription_model", "opus"),
+           "--system-prompt", system, "--tools", "WebSearch,WebFetch" if web else "", "--model", cfg.get("subscription_model", "opus"),
            "--no-session-persistence", "--setting-sources", ""]
+    if web:
+        cmd += ["--allowedTools", "WebSearch", "WebFetch"]
     if images:   # images go in as a stream-json user message
         cmd += ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
         stdin = json.dumps({"type": "user", "message": {"role": "user", "content":

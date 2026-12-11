@@ -526,8 +526,8 @@ def redo(db: DB, clip_id: int, **kw) -> int:
 
 def render_compare(db: DB, clip_id: int) -> Path:
     """Renders each creator's piece with the normal branding + their name tag,
-    then joins them (end card only on the last one)."""
-    from .render import RenderError, render_branded
+    then joins them and makes the whole thing loop seamlessly."""
+    from .render import RenderError, loop_video, render_branded
     clip = db.get_clip(clip_id)
     m = json.loads(clip["moment_json"])
     work = DATA / "renders" / f"case_{clip_id}"
@@ -540,16 +540,19 @@ def render_compare(db: DB, clip_id: int) -> Path:
                        start=s["start"], end=s["end"], layout=s.get("layout") or {},
                        captions=s.get("captions") if use_captions else None,
                        caption_level=db.get("bleep_level"), tag=s["tag"],
-                       end_card=i == len(m["segments"]) - 1, work_dir=work / f"p{i}",
+                       work_dir=work / f"p{i}", loop=False,       # the joined video loops instead
                        tame_clanks=bool(cfg(m.get("mission", "mandy")).get("tame_clanks", False)))
         parts.append(out)
     final = work / "final.mp4"
+    joined = work / "joined.mp4"
     lst = work / "parts.txt"
     lst.write_text("".join(f"file '{p}'\n" for p in parts))
     res = subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
-                          "-c", "copy", "-movflags", "+faststart", str(final)], capture_output=True, text=True)
+                          "-c", "copy", "-movflags", "+faststart", str(joined)], capture_output=True, text=True)
     if res.returncode != 0:
         raise RenderError(f"joining the reactions failed: {res.stderr[-300:]}")
+    loop_video(joined, final)
+    joined.unlink(missing_ok=True)
     return final
 
 

@@ -8,3 +8,7 @@ assets/generated/
 .DS_Store
 logs/
 config/youtube_client_secret.json
+
+# layout preview videos (big files; the notes in layouts/ are tracked)
+layouts/**/*.mp4
+layouts/**/*.jpg

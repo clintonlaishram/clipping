@@ -155,8 +155,12 @@ def test_is_gta_skips_the_old_games():
     assert src.is_gta("Welcome to Vice City!")
 
 
-def test_search_finds_full_gameplay_from_any_channel(env):
+def test_search_finds_full_gameplay_from_any_channel(env, monkeypatch):
+    import copy
     db, f = env
+    cfg = copy.deepcopy(src.settings())                  # the search itself, whatever the live config says
+    cfg["sources"]["search"]["queries"] = ["GTA 6 full gameplay"]
+    monkeypatch.setattr(src, "settings", lambda: cfg)
     f.lists["results?search_query="] = [
         {"id": "s1", "title": "GTA 6 Walkthrough Part 3 - HEIST", "duration": 3600, "view_count": 900000,
          "channel": "SomeLetsPlayer"},

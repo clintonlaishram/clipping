@@ -12,6 +12,8 @@
   meta-login              connect your Facebook Page + Instagram (uses META_* in .env)
   due                     show approved posts that are due now
   meta-pack               copy upcoming clips + IG/FB captions to data/meta_pack (manual scheduling)
+  desk-footage <video> [--name N]
+                          prepare a phone clip of the green-screen monitor as a "desk" room (Layout 1)
   process [--source ID] [--candidates-only]
                           find moments in the next (or given) source → clips for review
 """
@@ -38,6 +40,9 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("meta-login")
     sub.add_parser("due")
     sub.add_parser("meta-pack")
+    df = sub.add_parser("desk-footage")
+    df.add_argument("video")
+    df.add_argument("--name", default=None)
     pr = sub.add_parser("process")
     pr.add_argument("--source", type=int, default=None)
     pr.add_argument("--candidates-only", action="store_true",
@@ -121,6 +126,10 @@ def main(argv: list[str] | None = None) -> None:
         print(f"{'✅' if info.get('ig_username') else '❌'} Instagram: "
               f"{'@' + info['ig_username'] if info.get('ig_username') else 'no Instagram account linked to this Page'}")
         print("You can now delete META_USER_TOKEN from .env — a non-expiring Page token was saved.")
+        return
+    if args.cmd == "desk-footage":
+        from .desk import prepare_footage
+        print(prepare_footage(args.video, args.name))
         return
     if args.cmd == "meta-pack":
         from .db import DB

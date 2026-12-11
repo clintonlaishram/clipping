@@ -78,12 +78,16 @@ def choose_layout(src, start: float, end: float, style: str | None) -> dict:
 
 
 def title_style_for(clip_id: int, lay: dict) -> str:
-    """Rotates the top-title design so the feed doesn't look the same every time:
-    gameplay memes rotate label / plain / outline (what the big GTA 6 meme pages use),
-    reaction clips are mostly the branded box."""
-    if lay.get("type") in ("gameplay", "bubble"):
-        return ("label", "plain", "outline")[clip_id % 3]
-    return ("box", "label", "box", "outline")[clip_id % 4]
+    """Streamer clips use only two looks (user, 9 Dec): the bubble (big bold "outline" heading over
+    full-screen gameplay with the facecam in a small box) and the news card ("news"). `clip_id` is kept
+    for callers; there's no rotation any more."""
+    return "outline" if lay.get("type") == "bubble" else "news"
+
+
+def card_layout(lay: dict) -> dict:
+    """The news-card version of a layout (Dexerto-style: header + whole gameplay frame on black,
+    the streamer's facecam under it when there is one). Keeps the webcam box; drops the bubble."""
+    return {**lay, "type": "card", "facecam": lay.get("type") in ("split", "bubble")}
 
 
 def render(db: DB, clip_id: int) -> Path:
@@ -95,17 +99,28 @@ def render(db: DB, clip_id: int) -> Path:
         prepare(db, clip)
         clip = db.get_clip(clip_id)
     out = DATA / "renders" / f"case_{clip_id}" / "final.mp4"
+    from . import commentary
+    lines = commentary.lines_for(db, clip) if commentary.enabled() else None
+    target = out.with_name("branded.mp4") if lines else out
     use_captions = db.get("captions", "on") != "off"
     lay = json.loads(clip["layout_json"] or "{}")
-    if lay.get("type") in ("gameplay", "bubble") and not lay.get("captions"):
+    title_style = title_style_for(clip_id, lay)
+    if lay.get("type") == "bubble" and not lay.get("captions"):
         use_captions = False                            # meme style: the heading is the text
+    if title_style == "news":                           # everything that isn't a bubble is the card
+        lay = card_layout(lay)
     render_branded(
-        clip["raw_path"], out, heading=clip["heading"] or "", case_no=clip_id,
+        clip["raw_path"], target, heading=clip["heading"] or "", case_no=clip_id,
         spice=clip["spice"] or 3, bleeps=json.loads(clip["bleeps_json"] or "[]"),
         bleep_style=db.get("bleep_style"), start=clip["raw_start"], end=clip["raw_end"],
         layout=lay,
         captions=json.loads(clip["captions_json"]) if use_captions and clip["captions_json"] else None,
         caption_level=db.get("bleep_level"), punch_at=clip["punch_at"],
-        title_style=title_style_for(clip_id, lay),
+        title_style=title_style,
     )
+    if lines:                                           # our narrator + freeze-frame breakdown
+        if commentary.add_commentary(target, out, lines, punch_at=clip["punch_at"]):
+            commentary.mark_rendered(db, clip_id)
+        else:                                           # too short to freeze: plain clip, stays off IG
+            target.replace(out)
     return out

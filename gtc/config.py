@@ -18,6 +18,7 @@ class Secrets:
     review_chat_id: int | None = None
     allowed_user_ids: set[int] = field(default_factory=set)
     anthropic_api_key: str = ""
+    pixabay_key: str = ""
 
 
 @lru_cache
@@ -36,4 +37,5 @@ def secrets() -> Secrets:
         review_chat_id=int(chat) if chat else None,
         allowed_user_ids={int(u) for u in users.replace(" ", "").split(",") if u},
         anthropic_api_key=os.getenv("ANTHROPIC_API_KEY", "").strip(),
+        pixabay_key=os.getenv("PIXABAY_API_KEY", "").strip(),
     )

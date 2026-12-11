@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -327,11 +328,63 @@ def _is_compare(c) -> bool:
         return False
 
 
-def ig_picks(clips, max_per_day: int | None = None, min_gap_h: float | None = None) -> set[int]:
+def meta_booked(db: DB) -> list[dict]:
+    """Posts already scheduled by hand in Meta Business Suite (kv `meta_booked`):
+    [{"at": ISO time, "platform": "ig"|"fb", "clip": id or null}]. The pack plans around them."""
+    try:
+        return [b for b in json.loads(db.get("meta_booked") or "[]") if b.get("at")]
+    except (ValueError, TypeError):
+        return []
+
+
+def _ig_free_slots(day, taken: list[datetime], now: datetime | None = None) -> list[datetime]:
+    """The day's Instagram reel slots (settings posting.ig_times, e.g. morning/noon/evening/night)
+    that are still in the future (30 min to schedule) and not within 60 min of a reel already booked."""
+    from .review import tz
+    now = now or datetime.now(tz())
+    slots = []
+    for hhmm in cfg().get("ig_times") or []:
+        hh, mm = map(int, str(hhmm).split(":"))
+        at = datetime(day.year, day.month, day.day, hh, mm, tzinfo=tz())
+        if at > now + timedelta(minutes=30) and all(abs((at - t).total_seconds()) >= 3600 for t in taken):
+            slots.append(at)
+    return slots
+
+
+def ig_slot_times(clips, picks: set[int], booked: list[dict] | None = None,
+                  now: datetime | None = None) -> dict[int, datetime]:
+    """When each Instagram pick goes out, with `posting.ig_times` set: one reel per slot per day
+    (morning / noon / evening / night). The day's picks, in clip order, take the day's free slots in
+    the order they are listed in settings (so with fewer clips than slots the later-listed ones stay empty)."""
+    from .review import tz
+    if not cfg().get("ig_times"):
+        return {}
+    taken: dict = {}
+    for b in booked or []:
+        if b.get("platform", "ig") == "ig":
+            when = datetime.fromisoformat(b["at"]).astimezone(tz())
+            taken.setdefault(when.date(), []).append(when)
+    days: dict = {}
+    for c in clips:
+        if c["id"] in picks:
+            days.setdefault(datetime.fromisoformat(c["scheduled_at"]).astimezone(tz()).date(), []).append(c)
+    out: dict[int, datetime] = {}
+    for day, items in days.items():
+        free = _ig_free_slots(day, taken.get(day, []), now)[:len(items)]
+        items = sorted(items, key=lambda c: c["scheduled_at"])
+        for c, at in zip(items, sorted(free)):
+            out[c["id"]] = at
+    return out
+
+
+def ig_picks(clips, max_per_day: int | None = None, min_gap_h: float | None = None,
+             booked: list[dict] | None = None, now: datetime | None = None) -> set[int]:
     """Which clips also go to Instagram: at most `max_per_day` per IST day, at least
     `min_gap_h` hours apart, streamer comparisons first, then the strongest hooks.
-    (Instagram punished 2 reels close together; Facebook didn't, so FB gets everything.)"""
+    Instagram posts already `booked` in Meta count towards the day and the gap, and their clips
+    aren't picked again. (Instagram punished 2 reels close together; Facebook didn't, so FB gets everything.)"""
     from .review import tz
+    by_slots = bool(cfg().get("ig_times")) and max_per_day is None and min_gap_h is None
     max_per_day = cfg().get("ig_max_per_day", 3) if max_per_day is None else max_per_day
     min_gap_h = cfg().get("ig_min_gap_hours", 4) if min_gap_h is None else min_gap_h
     days: dict = {}
@@ -344,10 +397,27 @@ def ig_picks(clips, max_per_day: int | None = None, min_gap_h: float | None = No
         m = json.loads(c["moment_json"] or "{}") if c["moment_json"] else {}
         return (not _is_compare(c), -(m.get("hook_score") or 0), -(m.get("spice") or 0), when)
 
+    from .commentary import enabled, has_commentary
+    if enabled():   # Instagram flagged plain reposts as duplicated content: only our narrated edits go there
+        days = {k: [(w, c) for w, c in v if has_commentary(c)] for k, v in days.items()}
+    taken: dict = {}
+    done: set = set()
+    for b in booked or []:
+        if b.get("platform", "ig") == "ig":
+            when = datetime.fromisoformat(b["at"]).astimezone(tz())
+            taken.setdefault(when.date(), []).append(when)
+            done.add(b.get("clip"))
     picks: set[int] = set()
-    for items in days.values():
-        chosen: list[datetime] = []
+    for day, items in days.items():
+        if by_slots:   # one reel per posting slot (settings posting.ig_times): as many picks as free slots
+            room = len(_ig_free_slots(day, taken.get(day, []), now))
+            ranked = [c for _, c in sorted(items, key=rank) if c["id"] not in done]
+            picks.update(c["id"] for c in ranked[:room])
+            continue
+        chosen: list[datetime] = list(taken.get(day, []))
         for when, c in sorted(items, key=rank):
+            if c["id"] in done:
+                continue
             if len(chosen) >= max_per_day:
                 break
             if all(abs((when - t).total_seconds()) >= min_gap_h * 3600 for t in chosen):
@@ -359,7 +429,7 @@ def ig_picks(clips, max_per_day: int | None = None, min_gap_h: float | None = No
 def meta_pack(db: DB, out_dir: Path | None = None, now_dt: datetime | None = None) -> Path:
     """Copies every scheduled, not-yet-posted clip into a folder with its caption and
     times, for scheduling by hand in Meta Business Suite. Every clip goes to Facebook;
-    only the `ig_picks` go to Instagram (single-streamer ones as Trial reels)."""
+    only the `ig_picks` go to Instagram, plus one photo meme and one fully original carousel every other day."""
     import shutil
     from . import DATA
     from .review import tz
@@ -370,7 +440,9 @@ def meta_pack(db: DB, out_dir: Path | None = None, now_dt: datetime | None = Non
     out.mkdir(parents=True)
     clips = [c for c in sorted(db.booked(), key=lambda c: c["scheduled_at"] or "")
              if c["scheduled_at"] and datetime.fromisoformat(c["scheduled_at"]) > now_dt and c["video_path"]]
-    ig = ig_picks(clips)
+    booked = meta_booked(db)
+    ig = ig_picks(clips, booked=booked)
+    ig_at = ig_slot_times(clips, ig, booked)     # with posting.ig_times: the slot each pick takes
     rows = []
     for c in clips:
         when = datetime.fromisoformat(c["scheduled_at"]).astimezone(tz())
@@ -379,18 +451,227 @@ def meta_pack(db: DB, out_dir: Path | None = None, now_dt: datetime | None = Non
         cap = texts(c)["ig"]["caption"]
         (out / f"{name}.txt").write_text(cap + "\n", encoding="utf-8")
         fb = cfg().get("fb_times", {}).get(f"{when:%H:%M}", f"{when:%H:%M}")
-        if c["id"] in ig:
-            insta = f"Instagram {when:%H:%M} IST" + ("" if _is_compare(c) else " (Trial reel)")
+        mine = {b.get("platform", "ig"): datetime.fromisoformat(b["at"]).astimezone(tz())
+                for b in booked if b.get("clip") == c["id"]}
+        if "fb" in mine:
+            fb = f"ALREADY SCHEDULED {mine['fb']:%d %b %H:%M}"
+        if "ig" in mine:
+            insta = f"Instagram ALREADY SCHEDULED {mine['ig']:%d %b %H:%M} IST"
+        elif c["id"] in ig:
+            insta = f"Instagram {(ig_at.get(c['id']) or when):%H:%M} IST"   # no Trial reels: Instagram blocks them on flagged accounts
         else:
             insta = "Instagram: skip"
         rows.append(f"## {when:%a %d %b} — Facebook {fb} IST · {insta} — "
                     f"Case #{c['id']} · {c['streamer']}\n"
                     f"Video: {name}.mp4\n\n{cap}\n")
+    rows += _photo_rows(clips, ig, out)
+    rows += _carousel_rows(db, clips, ig, out)
+    rows += _glamour_rows(db, clips, out)
+    rows += _couple_rows(db, clips, out)
     (out / "SCHEDULE.md").write_text(
         "# Meta Business Suite — Reels to schedule\n\n"
-        "Every clip → Facebook. Instagram only where a time is given (max "
-        f"{cfg().get('ig_max_per_day', 3)} a day, {cfg().get('ig_min_gap_hours', 4)} h+ apart). "
-        "\"Trial reel\" = tick Trial in the Instagram share settings so it's shown to non-followers first.\n\n"
+        "Every clip → Facebook. Instagram only where a time is given ("
+        + (f"one reel per slot: {', '.join(map(str, cfg()['ig_times']))}). " if cfg().get("ig_times") else
+           f"max {cfg().get('ig_max_per_day', 3)} a day, {cfg().get('ig_min_gap_hours', 4)} h+ apart). ")
+        + "Post Instagram reels as normal reels (Trial reels are off while the account is flagged). "
+        "🎠 Carousels are 100% our own — check the facts against each folder's sources.txt before posting.\n\n"
         + "\n---\n\n".join(rows),
         encoding="utf-8")
     return out
+
+
+def photo_picks(clips, ig: set[int]) -> dict:
+    """One photo meme post a day (IST): the strongest-hook clip of the day that isn't already an
+    Instagram reel, at the first hour 09:00–22:00 that is `ig_min_gap_hours` from that day's reels."""
+    from .review import tz
+    if not cfg().get("photo_posts", True):
+        return {}
+    gap = cfg().get("ig_min_gap_hours", 4) * 3600
+    days: dict = {}
+    for c in clips:
+        days.setdefault(datetime.fromisoformat(c["scheduled_at"]).astimezone(tz()).date(), []).append(c)
+    picks = {}
+    for day, items in days.items():
+        def hook(c):
+            return json.loads(c["moment_json"] or "{}").get("hook_score") or 0 if c["moment_json"] else 0
+        from .commentary import enabled
+        if enabled():   # photos are judged for originality too: only ones with our own breakdown line
+            items = [c for c in items if c["moment_json"] and json.loads(c["moment_json"]).get("breakdown")]
+            if not items:
+                continue
+        pool = [c for c in items if c["id"] not in ig and not _is_compare(c)] or items
+        best = max(pool, key=hook)
+        reels = [datetime.fromisoformat(c["scheduled_at"]).astimezone(tz()) for c in items if c["id"] in ig]
+        if cfg().get("photo_time"):         # fixed daily time (settings.yaml posting.photo_time)
+            hh, mm = map(int, cfg()["photo_time"].split(":"))
+            at = datetime(day.year, day.month, day.day, hh, mm, tzinfo=tz())
+            if at > datetime.now(tz()) + timedelta(minutes=30):
+                picks[best["id"]] = at
+            continue
+        for h in range(9, 23):
+            at = datetime(day.year, day.month, day.day, h, tzinfo=tz())
+            if all(abs((at - r).total_seconds()) >= gap for r in reels):
+                picks[best["id"]] = at
+                break
+    return picks
+
+
+def _photo_rows(clips, ig: set[int], out: Path) -> list[str]:
+    from .photo import insight_card
+    rows = []
+    for cid, at in sorted(photo_picks(clips, ig).items(), key=lambda kv: kv[1]):
+        c = next(c for c in clips if c["id"] == cid)
+        name = f"{at:%m%d_%H%M}_photo_case{cid}"
+        kind = "IMAGE post"
+        still = None
+        if cfg().get("still_posts", True):
+            from .carousel import is_fashion_day
+            from .stills import post_for_day
+            still = post_for_day(DB(), at.date(), fashion=is_fashion_day(at.date()))
+        if still is not None:   # tweet card: Rockstar screenshot or gameplay still, never our reels
+            shutil.copy(still / "post.jpg", out / f"{name}.jpg")
+            cap = (still / "caption.txt").read_text(encoding="utf-8").strip()
+            meta = json.loads((still / "meta.json").read_text(encoding="utf-8"))
+            src = meta.get("credit", "")
+        else:
+            try:
+                insight_card(c, out / f"{name}.jpg", DB())     # original design, no video frame
+            except Exception as e:  # noqa: BLE001
+                log.warning("photo post for case %s failed: %s", cid, e)
+                continue
+            cap = texts(c)["ig"]["caption"]
+            kind, src = "INSIGHT post (original image)", f"Case #{cid} · {c['streamer']}"
+        (out / f"{name}.txt").write_text(cap + "\n", encoding="utf-8")
+        fb = cfg().get("fb_photo_time") or f"{at:%H:%M}"
+        rows.append(f"## {at:%a %d %b} — 📸 {kind}, Instagram {at:%H:%M} IST · "
+                    f"Facebook {fb} IST — {src}\nPhoto: {name}.jpg\n\n{cap}\n")
+    return rows
+
+
+def carousel_times(clips, ig: set[int], now: datetime | None = None) -> dict:
+    """One original carousel every `carousel.every_days` days (IST), in the evening when possible, at least `ig_min_gap_hours`
+    from that day's Instagram reels and photo post (falls back to 2 h if the day is full).
+    Never a time that has already passed (needs 30 min to schedule it)."""
+    from .carousel import enabled, is_carousel_day
+    from .review import tz
+    if not enabled():
+        return {}
+    gap = cfg().get("ig_min_gap_hours", 4) * 3600
+    busy: dict = {}
+    for c in clips:
+        when = datetime.fromisoformat(c["scheduled_at"]).astimezone(tz())
+        busy.setdefault(when.date(), [])
+        if c["id"] in ig:
+            busy[when.date()].append(when)
+    for at in photo_picks(clips, ig).values():
+        busy.setdefault(at.date(), []).append(at)
+    busy = {d: t for d, t in busy.items() if is_carousel_day(d)}
+    soon = (now or datetime.now(tz())) + timedelta(minutes=30)
+    times = {}
+    if cfg().get("carousel_time"):          # fixed daily time (settings.yaml posting.carousel_time)
+        hh, mm = map(int, cfg()["carousel_time"].split(":"))
+        for day in busy:
+            at = datetime(day.year, day.month, day.day, hh, mm, tzinfo=tz())
+            if at > soon:
+                times[day] = at
+        return times
+    for day, taken in busy.items():
+        for g in (gap, 2 * 3600):
+            for h in (19, 20, 21, 18, 13, 12, 14, 17, 22, 11, 10, 15, 16, 9):
+                at = datetime(day.year, day.month, day.day, h, tzinfo=tz())
+                if at > soon and all(abs((at - t).total_seconds()) >= g for t in taken):
+                    times[day] = at
+                    break
+            if day in times:
+                break
+    return times
+
+
+def _carousel_rows(db: DB, clips, ig: set[int], out: Path) -> list[str]:
+    import shutil
+    from .carousel import for_day
+    rows = []
+    for day, at in sorted(carousel_times(clips, ig).items()):
+        src = for_day(db, day)
+        if not src:
+            continue
+        name = f"{at:%m%d_%H%M}_carousel"
+        dest = out / name
+        shutil.copytree(src, dest)
+        cap = (src / "caption.txt").read_text(encoding="utf-8").strip()
+        slides = sorted(p.name for p in dest.glob("*.jpg"))
+        fb = cfg().get("fb_carousel_time") or f"{at:%H:%M}"
+        rows.append(f"## {at:%a %d %b} — 🎠 CAROUSEL ({len(slides)} slides), Instagram {at:%H:%M} IST · "
+                    f"Facebook {fb} IST — original post\nFolder: {name}/ ({', '.join(slides)}) · "
+                    f"facts: {name}/sources.txt\n\n{cap}\n")
+    return rows
+
+
+def glamour_times(clips, now: datetime | None = None) -> dict:
+    """A "women of Leonida" glamour post on every day without a carousel, in the carousel's slot."""
+    from .carousel import is_carousel_day
+    from .review import tz
+    if not cfg().get("glamour_posts", True):
+        return {}
+    hh, mm = map(int, (cfg().get("carousel_time") or "21:30").split(":"))
+    soon = (now or datetime.now(tz())) + timedelta(minutes=30)
+    days = {datetime.fromisoformat(c["scheduled_at"]).astimezone(tz()).date() for c in clips}
+    times = {}
+    for day in sorted(days):
+        at = datetime(day.year, day.month, day.day, hh, mm, tzinfo=tz())
+        if not is_carousel_day(day) and at > soon:
+            times[day] = at
+    return times
+
+
+def _glamour_rows(db: DB, clips, out: Path) -> list[str]:
+    import shutil
+    from .stills import glamour_post_for_day
+    rows = []
+    for day, at in glamour_times(clips).items():
+        src = glamour_post_for_day(db, day)
+        if not src:
+            continue
+        name = f"{at:%m%d_%H%M}_glamour"
+        shutil.copy(src / "post.jpg", out / f"{name}.jpg")
+        cap = (src / "caption.txt").read_text(encoding="utf-8").strip()
+        (out / f"{name}.txt").write_text(cap + "\n", encoding="utf-8")
+        fb = cfg().get("fb_carousel_time") or f"{at:%H:%M}"
+        rows.append(f"## {at:%a %d %b} — 💅 GLAMOUR post, Instagram {at:%H:%M} IST · Facebook {fb} IST — "
+                    f"Screenshot: Rockstar Games\nPhoto: {name}.jpg\n\n{cap}\n")
+    return rows
+
+
+def couple_times(clips, now: datetime | None = None) -> dict:
+    """A Jason & Lucia couple meme on every carousel day (glamour has the other days), at couple_time."""
+    from .carousel import is_carousel_day
+    from .review import tz
+    if not cfg().get("couple_posts", True):
+        return {}
+    hh, mm = map(int, (cfg().get("couple_time") or "17:00").split(":"))
+    soon = (now or datetime.now(tz())) + timedelta(minutes=30)
+    days = {datetime.fromisoformat(c["scheduled_at"]).astimezone(tz()).date() for c in clips}
+    times = {}
+    for day in sorted(days):
+        at = datetime(day.year, day.month, day.day, hh, mm, tzinfo=tz())
+        if is_carousel_day(day) and at > soon:
+            times[day] = at
+    return times
+
+
+def _couple_rows(db: DB, clips, out: Path) -> list[str]:
+    import shutil
+    from .stills import couple_post_for_day
+    rows = []
+    for day, at in couple_times(clips).items():
+        src = couple_post_for_day(db, day)
+        if not src:
+            continue
+        name = f"{at:%m%d_%H%M}_couple"
+        shutil.copy(src / "post.jpg", out / f"{name}.jpg")
+        cap = (src / "caption.txt").read_text(encoding="utf-8").strip()
+        (out / f"{name}.txt").write_text(cap + "\n", encoding="utf-8")
+        fb = cfg().get("fb_couple_time") or f"{at:%H:%M}"
+        rows.append(f"## {at:%a %d %b} — 💑 JASON & LUCIA meme, Instagram {at:%H:%M} IST · Facebook {fb} IST — "
+                    f"Screenshot: Rockstar Games\nPhoto: {name}.jpg\n\n{cap}\n")
+    return rows
